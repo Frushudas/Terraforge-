@@ -1,6 +1,7 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const controlsMatch = '(pointer: coarse)';
 const heldKeys = ['left', 'right', 'up', 'down', 'jump', 'mine'];
+const constructionIcons = { brick: 'block', platform: 'catwalk', light: 'lamp', machine: 'machinery', miner: 'machinery' };
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
 function element(tag, className, value) {
@@ -11,6 +12,7 @@ function element(tag, className, value) {
 }
 
 function icon(name, fallback) {
+  name = constructionIcons[name] ?? name;
   const iconName = document.getElementById(`icon-${name}`) ? name : fallback;
   const svg = document.createElementNS(SVG_NS, 'svg');
   const use = document.createElementNS(SVG_NS, 'use');
@@ -43,7 +45,8 @@ export class UI {
     this.elements = Object.fromEntries([
       'hud-credits', 'hud-samples', 'hud-depth', 'hud-location', 'hud-area', 'hud-status', 'hud-tool',
       'hud-seed', 'pause-icon', 'context-hint', 'hint-key', 'hint-text', 'notice', 'hotbar',
-      'touch-trade', 'touch-trade-label',
+      'touch-trade', 'touch-trade-label', 'touch-mine', 'touch-place', 'touch-place-label', 'touch-place-icon',
+      'build-hud', 'build-selection', 'build-instruction', 'build-toggle', 'build-rotate', 'build-remove',
       'objective-title', 'objective-description', 'objective-progress', 'progress-track', 'progress-fill',
       'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-content', 'dialog-actions',
       'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
@@ -79,7 +82,7 @@ export class UI {
   }
 
   startHold(event, button) {
-    if (this.isOpen || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (button.disabled || this.isOpen || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     const key = button.dataset.hold;
     this.pointers.set(event.pointerId, button);
@@ -98,8 +101,9 @@ export class UI {
     }
   }
 
-  resetHeld() {
+  resetHeld(key) {
     for (const [pointerId, button] of this.pointers) {
+      if (key && key !== button.dataset.hold) continue;
       if (button.hasPointerCapture?.(pointerId)) button.releasePointerCapture(pointerId);
       this.endHold(pointerId);
     }
@@ -133,10 +137,39 @@ export class UI {
       this.pauseButton.title = `${pauseLabel} (Esc)`;
       els['pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     }
+    this.renderBuild(state.buildMode, state.removeMode, state.buildLabel, paused);
     this.renderHint(state.hint, paused ? null : state.nearbyShop);
     if (state.objective) this.renderObjective(state.objective);
     if (state.resources) this.renderResources(state.resources);
     if (state.hotbar) this.renderHotbar(state.hotbar, state.selected);
+  }
+
+  renderBuild(buildMode, removeMode, buildLabel, paused) {
+    const els = this.elements;
+    const building = Boolean(buildMode);
+    const removing = building && Boolean(removeMode);
+    const changingMode = this.building !== building;
+    const showPlace = building && this.controlMode === 'mobile';
+    if (changingMode) {
+      this.building = building;
+      if (building) this.resetHeld('mine');
+      els['build-toggle'].setAttribute('aria-pressed', building);
+      els['touch-mine'].hidden = building;
+      els['touch-mine'].disabled = building;
+      this.shell.dataset.building = building;
+    }
+    els['build-hud'].hidden = !building || paused;
+    els['build-rotate'].disabled = !building || removing || paused;
+    els['build-remove'].disabled = !building || paused;
+    if (els['build-remove'].getAttribute('aria-pressed') !== String(removing)) els['build-remove'].setAttribute('aria-pressed', removing);
+    els['touch-place'].hidden = !showPlace;
+    els['touch-place'].disabled = !showPlace || paused;
+    if (!building) return;
+    text(els['build-selection'], removing ? 'Removal mode' : buildLabel ?? 'Construction');
+    text(els['build-instruction'], showPlace ? 'Tap terrain to aim' : removing ? 'Right-click to remove' : 'Right-click to place');
+    text(els['touch-place-label'], removing ? 'Remove' : 'Place');
+    const placeIcon = removing ? '#icon-remove' : '#icon-place';
+    if (els['touch-place-icon'].getAttribute('href') !== placeIcon) els['touch-place-icon'].setAttribute('href', placeIcon);
   }
 
   renderHint(hint, nearbyShop) {
@@ -226,6 +259,7 @@ export class UI {
       const glyph = icon(item.icon ?? item.id, 'pick');
       setColor(glyph, item.color);
       slot.append(glyph);
+      if (canSwitch && index < 8) slot.append(element('span', 'hotbar-key', index + 1));
       if (item.count !== undefined) slot.append(element('span', 'hotbar-count', item.count));
       slots.push(slot);
     });

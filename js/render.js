@@ -1,9 +1,14 @@
 import { TILE, MAT, MATERIALS } from './world.js';
+import { BUILD, resourceInfo } from './industry.js';
 
 const SHOP_COLORS = {
   rustwater: {
     outfitter: { wall: '#aa5747', shadow: '#713c34', roof: '#aa5747', trim: '#f0cb8e' },
     exchange: { wall: '#a97947', shadow: '#6b523d', roof: '#a97947', trim: '#f0d286' },
+    construction: { wall: '#967855', shadow: '#634f3e', roof: '#78674e', trim: '#ead0a1' },
+    machinery: { wall: '#7e8981', shadow: '#4d5e59', roof: '#567477', trim: '#d8d1a5' },
+    vehicle: { wall: '#b1874b', shadow: '#675139', roof: '#9b6b46', trim: '#f1cc7d' },
+    technology: { wall: '#7f989a', shadow: '#4f686e', roof: '#536f80', trim: '#cde4cc' },
   },
   highland: {
     outfitter: { wall: '#798789', shadow: '#525f64', roof: '#4e6f79', trim: '#d8d1af' },
@@ -327,7 +332,7 @@ function drawShop(ctx, shop, nearby) {
   const { x, y, w, h, type, doorX } = shop;
   const exchange = type === 'exchange';
   const highland = shop.district === 'Highland Junction';
-  const palette = SHOP_COLORS[highland ? 'highland' : 'rustwater'][type];
+  const palette = (highland ? SHOP_COLORS.highland[type] : null) ?? SHOP_COLORS.rustwater[type];
   const { wall, shadow, trim } = palette;
   const bottom = y + h;
   const courseHeight = highland ? 10 : 7;
@@ -414,7 +419,7 @@ function drawSurfaceGrass(ctx, tx, ty, type) {
   }
 }
 
-function drawInfrastructure(ctx, id, x, y, lights) {
+function drawInfrastructure(ctx, id, x, y, lights = null) {
   if (id === MAT.LADDER) {
     rect(ctx, x + 5, y, 3, 24, '#8e6949');
     rect(ctx, x + 16, y, 3, 24, '#8e6949');
@@ -429,7 +434,7 @@ function drawInfrastructure(ctx, id, x, y, lights) {
     rect(ctx, x + 9, y + 7, 7, 4, '#a26545');
     rect(ctx, x + 10, y + 3, 5, 7, '#ec9c5e');
     rect(ctx, x + 11, y + 4, 3, 4, '#ffe4a3');
-    lights.push({ x: x + 12, y: y + 6, radius: 126, power: .92, warm: true });
+    lights?.push({ x: x + 12, y: y + 6, radius: 126, power: .92, warm: true });
   } else if (id === MAT.PLATFORM) {
     rect(ctx, x, y + 1, TILE, 4, '#ba9364');
     rect(ctx, x, y + 4, TILE, 2, '#73523f');
@@ -441,22 +446,133 @@ function drawInfrastructure(ctx, id, x, y, lights) {
   }
 }
 
+function drawDirection(ctx, x, y, dir, color) {
+  const angle = dir === 2 ? -Math.PI / 2 : dir === -2 ? Math.PI / 2 : dir < 0 ? Math.PI : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  stroke(ctx, [[-3, 0], [3, 0]], color);
+  stroke(ctx, [[1, -2], [4, 0], [1, 2]], color);
+  ctx.restore();
+}
+
+function drawConveyor(ctx, machine, build, x, y, clock) {
+  const vertical = Boolean(build.vertical);
+  const dir = (machine.dir < 0 ? -1 : 1) * (vertical ? 2 : 1);
+  const motion = machine.active ? clock * (10 + 3 / build.rate) : 0;
+  if (vertical) {
+    rect(ctx, x + 5, y, 14, TILE, '#263134');
+    rect(ctx, x + 5, y, 2, TILE, build.color);
+    rect(ctx, x + 17, y, 2, TILE, build.color);
+    for (let i = 0; i < TILE; i += 4) {
+      const offset = (i + Math.floor(motion) * -Math.sign(dir)) & 3;
+      rect(ctx, x + 7, y + i + offset, 10, 1, '#485b60');
+    }
+    drawDirection(ctx, x + 22, y + 12, dir, '#ddd1a9');
+  } else {
+    for (let lane = 0; lane < build.h; lane++) {
+      const track = y + lane * TILE + 16;
+      rect(ctx, x, track - 1, TILE, 9, '#242c30');
+      rect(ctx, x, track, TILE, 2, build.color);
+      rect(ctx, x, track + 6, TILE, 1, '#647479');
+      for (let i = 0; i < TILE; i += 4) {
+        const offset = (i + Math.floor(motion) * Math.sign(dir)) & 3;
+        rect(ctx, x + i + offset, track + 2, 1, 4, '#576568');
+      }
+      drawDirection(ctx, x + 12, track + 3, dir, '#ddd1a9');
+    }
+  }
+  const item = machine.output?.[0] ?? machine.buffer?.[0];
+  if (!item) return;
+  const progress = machine.output.length ? 1 : clamp(machine.progress, 0, 1);
+  const travel = dir > 0 ? progress : 1 - progress;
+  const lane = build.split ? (machine.lane ?? 0) : 0;
+  const px = vertical ? x + 9 : x + Math.round(2 + 15 * travel);
+  const py = vertical ? y + Math.round(2 + 15 * (1 - travel)) : y + 10 + lane * TILE;
+  const info = resourceInfo(item);
+  rect(ctx, px, py + 1, 6, 5, '#263134');
+  rect(ctx, px + 1, py, 4, 4, info?.accent ?? info?.color ?? '#dbb77b');
+  rect(ctx, px + 2, py, 2, 1, '#eee5bd');
+}
+
+function drawFactoryObject(ctx, machine, build, clock, lights = null) {
+  const x = machine.x * TILE;
+  const y = machine.y * TILE;
+  if (build.kind === 'belt') {
+    drawConveyor(ctx, machine, build, x, y, clock);
+    return;
+  }
+  const w = build.w * TILE;
+  const h = build.h * TILE;
+  const top = y + 3;
+  const bottom = y + h;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const working = machine.active;
+  rect(ctx, x + 1, top, w - 2, h - 4, '#252d30');
+  rect(ctx, x + 2, top + 2, w - 4, h - 8, build.color);
+  rect(ctx, x + 4, top + 2, w - 8, 1, '#ead0a4');
+  rect(ctx, x + 2, bottom - 5, w - 4, 3, '#4b5a59');
+  rect(ctx, x + 4, bottom - 2, 3, 2, '#38464b');
+  rect(ctx, x + w - 7, bottom - 2, 3, 2, '#38464b');
+  rect(ctx, x + 4, top + 4, 2, 2, working ? '#e5c27d' : '#655e53');
+  rect(ctx, x + w - 6, top + 4, 2, 2, working ? '#b0d7a2' : '#55534a');
+
+  if (build.kind === 'miner') {
+    rect(ctx, cx - 4, top - 2, 8, h - 6, '#415456');
+    rect(ctx, cx - 2, top, 2, h - 7, '#899d94');
+    const pitch = working ? Math.floor(clock * 21) % 4 : 0;
+    polygon(ctx, [[cx - 6, bottom - 6], [cx + 6, bottom - 6], [cx + 4, bottom - 2], [cx, bottom], [cx - 4, bottom - 2]], '#697976');
+    rect(ctx, cx - 3 + pitch, bottom - 6, 2, 5, '#d7ba82');
+  } else if (build.kind === 'crusher') {
+    rect(ctx, cx - 7, cy - 3, 14, 11, '#2b3336');
+    const jaw = working ? Math.floor(Math.sin(clock * 14) * 2) : 0;
+    for (let i = 0; i < 4; i++) {
+      rect(ctx, cx - 6 + i * 4, cy - 2, 2, 4 + jaw, '#c6a37a');
+      rect(ctx, cx - 5 + i * 4, cy + 6 + jaw, 2, 2, '#8a8b7b');
+    }
+  } else if (build.kind === 'furnace') {
+    rect(ctx, cx - 7, cy - 4, 14, 12, '#36383a');
+    rect(ctx, cx - 5, cy - 2, 10, 8, working ? '#b25d43' : '#66534b');
+    rect(ctx, x + w - 7, y, 4, 7, '#455052');
+    if (working) {
+      rect(ctx, cx - 3, cy - 1 + Math.floor(Math.sin(clock * 13)), 5, 6, '#ee9b56');
+      rect(ctx, cx - 1, cy + 2, 2, 4, '#ffdc83');
+      lights?.push({ x: cx, y: cy, radius: 42, power: .4, warm: true });
+    }
+  } else if (build.kind === 'crate') {
+    rect(ctx, x + 4, top + 7, w - 8, h - 14, '#584d46');
+    stroke(ctx, [[x + 4, bottom - 5], [x + w - 4, top + 6]], '#aa8564', 2);
+    rect(ctx, cx - 3, cy - 2, 6, 3, '#b8a47e');
+    if (machine.buffer?.length) rect(ctx, cx - 2, cy - 1, 4, 1, '#ebc57f');
+  } else if (build.kind === 'generator') {
+    rect(ctx, cx - 7, cy - 2, 14, 10, '#394449');
+    for (let i = 0; i < 5; i++) rect(ctx, cx - 6 + i * 3, cy - 1, 1, 8, '#748484');
+    rect(ctx, cx - 4, cy + 1, 8, 4, working ? '#bcb889' : '#687470');
+    rect(ctx, x + w - 7, y + 1, 3, 6, '#4d5c5b');
+  }
+}
+
 function drawPlayer(ctx, player, action, clock) {
   const x = Math.round(player.x);
   const y = Math.round(player.y + (player.h ?? player.height ?? 30));
   const facing = player.facing < 0 ? -1 : 1;
   const walking = Math.abs(player.vx ?? 0) > 10 && player.grounded;
-  const step = walking ? Math.sin(clock * 18) : 0;
+  const climbing = player.climbing;
+  const step = walking || climbing ? Math.sin(player.walkPhase ?? clock * 18) : 0;
   const bob = walking ? Math.round(Math.abs(step)) : 0;
   ctx.save();
   ctx.translate(x + (player.w ?? player.width ?? 18) / 2, y);
   ctx.scale(facing, 1);
   rect(ctx, -10, -2, 21, 2, 'rgba(24,28,26,.42)');
-  rect(ctx, -6 + Math.round(step * 2), -9, 5, 7, '#4c4a49');
-  rect(ctx, 1 - Math.round(step * 2), -9, 5, 7, '#655b52');
-  rect(ctx, -7 + Math.round(step * 2), -3, 7, 3, '#2d3333');
-  rect(ctx, 1 - Math.round(step * 2), -3, 8, 3, '#353d3b');
-  rect(ctx, 3 - Math.round(step * 2), -3, 5, 1, '#817261');
+  const stride = Math.round(step * 2);
+  const leftLift = climbing ? 3 + stride : 0;
+  const rightLift = climbing ? 3 - stride : 0;
+  rect(ctx, -6 + stride, -9 - leftLift, 5, 7, '#4c4a49');
+  rect(ctx, 1 - stride, -9 - rightLift, 5, 7, '#655b52');
+  rect(ctx, -7 + stride, -3 - leftLift, 7, 3, '#2d3333');
+  rect(ctx, 1 - stride, -3 - rightLift, 8, 3, '#353d3b');
+  rect(ctx, 3 - stride, -3 - rightLift, 5, 1, '#817261');
   ctx.translate(0, -bob);
   rect(ctx, -7, -23, 5, 14, '#343c3c');
   rect(ctx, -7, -21, 2, 8, '#687164');
@@ -489,6 +605,16 @@ function drawPlayer(ctx, player, action, clock) {
     stroke(ctx, [[7, 1], [20, 0]], '#a8784f', 2);
     stroke(ctx, [[17, -5], [21, 0], [18, 5]], '#bbc3b6', 2);
     ctx.restore();
+  } else if (player.building > 0) {
+    stroke(ctx, [[3, -20], [9, -17], [12, -20]], '#a77151', 4);
+    rect(ctx, 11, -22, 3, 4, '#dfb390');
+    rect(ctx, 13, -24, 4, 5, '#a99572');
+    rect(ctx, 13, -24, 4, 1, '#e3c587');
+  } else if (climbing) {
+    stroke(ctx, [[-3, -21], [-7, -25 - stride], [-7, -29 - stride]], '#a77151', 4);
+    stroke(ctx, [[4, -20], [8, -25 + stride], [8, -29 + stride]], '#a77151', 4);
+    rect(ctx, -8, -30 - stride, 3, 3, '#dfb390');
+    rect(ctx, 7, -30 + stride, 3, 3, '#dfb390');
   } else {
     const hand = Math.round(step * 2);
     rect(ctx, 4, -21, 4, 9, '#ae7954');
@@ -559,6 +685,32 @@ export class Renderer {
   tile(id, variant) {
     if (!this.tiles.has(id)) this.tiles.set(id, [0, 1, 2, 3, 4, 5].map(i => makeTerrainSprite(id, i)));
     return this.tiles.get(id)[variant];
+  }
+
+  placement(preview, clock) {
+    const ctx = this.ctx;
+    const { tx, ty, id, valid, dir, removing, cells } = preview;
+    const build = BUILD[id];
+    const x = tx * TILE;
+    const y = ty * TILE;
+    const outline = valid ? (removing ? '#f0ce84' : '#a9d8ae') : '#f29886';
+    const fill = valid ? (removing ? 'rgba(217,180,102,.28)' : 'rgba(115,188,128,.26)') : 'rgba(216,102,88,.31)';
+    if (valid && cells?.length) {
+      for (const [cellX, cellY] of cells) {
+        rect(ctx, cellX * TILE + 1, cellY * TILE + 1, TILE - 2, TILE - 2, fill);
+      }
+    } else if (build && !removing && !build.tier) {
+      ctx.globalAlpha = .68;
+      if (build.tile === MAT.BRICK) {
+        ctx.drawImage(this.tile(MAT.BRICK, 0), x, y);
+      } else if (build.tile) {
+        drawInfrastructure(ctx, build.tile, x, y);
+      } else {
+        drawFactoryObject(ctx, { x: tx, y: ty, dir }, build, clock);
+      }
+      ctx.globalAlpha = 1;
+    }
+    drawTarget(ctx, preview, outline, fill, preview.w, preview.h);
   }
 
   terrain(world, bounds, lights) {
@@ -692,6 +844,12 @@ export class Renderer {
       if (bounds.left < 188 && bounds.right > 26) drawSurfaceSign(ctx, game.world, clock);
     }
     this.terrain(game.world, bounds, lights);
+    for (const object of game.factory?.objects ?? []) {
+      const build = BUILD[object.id];
+      if (!build || object.x * TILE > bounds.right || (object.x + build.w) * TILE < bounds.left
+        || object.y * TILE > bounds.bottom || (object.y + build.h) * TILE < bounds.top) continue;
+      drawFactoryObject(ctx, object, build, clock, lights);
+    }
     drawCracks(ctx, game.mining);
     const action = game.player.mining ? game.mining : null;
     drawPlayer(ctx, game.player, action, clock);
@@ -706,7 +864,10 @@ export class Renderer {
     this.lighting(game, camera, lights, surfaceY);
     ctx.save();
     ctx.translate(-camera.x, -camera.y);
-    if (game.target && game.world.get(game.target.tx, game.target.ty) !== MAT.AIR) {
+    const preview = game.placedPreview;
+    if (preview) {
+      this.placement(preview, clock);
+    } else if (game.target && !game.buildMode && game.world.get(game.target.tx, game.target.ty) !== MAT.AIR) {
       const active = game.target.valid !== false;
       drawTarget(ctx, game.target, active ? '#e4be85' : '#8a8076', active ? 'rgba(224,182,124,.082)' : undefined);
     }

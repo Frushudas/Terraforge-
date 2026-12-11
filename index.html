@@ -25,6 +25,29 @@
       <path d="M3 19 14 8l2 2L5 22H3Z" fill="#ab743e"/><path d="m4 19 8-8 1 1-8 8H4Z" fill="#f0c37d"/>
       <path d="M4 3h10l6 4 2 7h-3l-1-5-5-3-5-1H4Z" fill="#a2b9bc"/><path d="M4 3h10l6 4-2 1-5-3H4Z" fill="#e2e8de"/>
     </symbol>
+    <symbol id="icon-block" viewBox="0 0 24 24">
+      <path d="M2 5h20v15H2z" fill="#776f61"/><path d="M2 5h20v3H2z" fill="#b2a288"/><path d="M2 12h20v2H2zm0 7h20v2H2zM9 7h2v5H9zm5 6h2v7h-2z" fill="#2a2e2b"/>
+      <path d="M4 8h4v1H4zm9 1h7v1h-7zm-9 5h8v1H4zm13 1h3v1h-3z" fill="#b9ae96" opacity=".8"/>
+    </symbol>
+    <symbol id="icon-ladder" viewBox="0 0 24 24">
+      <path d="M5 2h3v20H5zm11 0h3v20h-3z" fill="#bd8d55"/><path d="M8 5h8v2H8zm0 5h8v2H8zm0 5h8v2H8zm0 5h8v2H8z" fill="#b9824b"/><path d="M5 2h1v20H5zm11 0h1v20h-1zm-8 3h8v1H8zm0 5h8v1H8z" fill="#edc58b"/>
+    </symbol>
+    <symbol id="icon-lamp" viewBox="0 0 24 24">
+      <path d="M9 4h6v4h3v12H6V8h3Zm1 1v3h4V5Z" fill="#b27c47"/><path d="M8 9h8v8H8z" fill="#f9bd63"/><path d="M10 10h4v6h-4z" fill="#ffe3a7"/><path d="M5 18h14v3H5z" fill="#d9a568"/>
+    </symbol>
+    <symbol id="icon-catwalk" viewBox="0 0 24 24">
+      <path d="M2 8h20v4H2zm3 6h3v5H5zm11 0h3v5h-3z" fill="#c38e58"/><path d="M2 8h20v1H2zm0 5h20v1H2z" fill="#ebbd7a"/>
+    </symbol>
+    <symbol id="icon-crate" viewBox="0 0 24 24">
+      <path d="M3 5h18v16H3z" fill="#946e4a"/><path d="M3 5h18v2H3zm0 14h18v2H3zm2-12h2v12H5zm12 0h2v12h-2z" fill="#dbad72"/><path d="m7 17 10-8v2L7 19z" fill="#dfb67c"/>
+    </symbol>
+    <symbol id="icon-machinery" viewBox="0 0 24 24">
+      <path d="M2 9h20v12H2z" fill="#946947"/><path d="M3 8h18v3H3z" fill="#d6a35c"/><path d="M9 3h6v12H9z" fill="#8d9fa0"/><path d="M8 15h8l-1 3h-2l-1 3-1-3H9Z" fill="#d3d9d0"/><path d="M4 12h2v4H4zm14 0h2v4h-2z" fill="#f0c57a"/>
+    </symbol>
+    <symbol id="icon-build" viewBox="0 0 24 24"><path d="M4 7h16v13H4Zm4 0V4h8v3m-12 5h16M9 12v3h6v-3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="icon-place" viewBox="0 0 24 24"><path d="M4 4h16v16H4Zm8 4v8m-4-4h8" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="icon-rotate" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-5 8m5-13v5h-5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="icon-remove" viewBox="0 0 24 24"><path d="M4 7h16m-14 0 1 14h10l1-14m-9 0V4h6v3m-5 4v6m4-6v6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-ore" viewBox="0 0 24 24">
       <path d="m3 13 5-8 8-2 5 6-1 9-7 4-9-4Z" fill="currentColor"/><path d="m5 13 5-6 7-2 3 5-6 4-3 6-6-3z" fill="#fff" opacity=".22"/><path d="m8 15 3-3 3 2 4-5-3 7-3 3Z" fill="#0c1617" opacity=".5"/>
     </symbol>
@@ -77,6 +100,11 @@
         </div>
         <div class="mobile-objective" id="mobile-objective" hidden><span id="mobile-objective-title"></span><strong id="mobile-objective-count"></strong><small id="mobile-objective-description"></small></div>
         <div class="context-hint" id="context-hint" hidden><kbd id="hint-key">W / S</kbd><span id="hint-text"></span></div>
+        <div class="build-hud" id="build-hud" aria-label="Construction controls" hidden>
+          <div class="build-hud-info"><strong id="build-selection">Construction</strong><span id="build-instruction"></span></div>
+          <button type="button" class="square-button build-action" id="build-rotate" data-action="rotate" title="Rotate (R)" aria-label="Rotate" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-rotate"></use></svg><span>Rotate</span></button>
+          <button type="button" class="square-button build-action" id="build-remove" data-action="remove" title="Remove (X)" aria-label="Removal mode" aria-pressed="false" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-remove"></use></svg><span>Remove</span></button>
+        </div>
         <div class="notice" id="notice" role="status" hidden></div>
         <div class="touch-controls" aria-label="Touch controls">
           <div class="touch-directions">
@@ -88,7 +116,8 @@
           <div class="touch-actions">
             <button type="button" class="touch-trade" id="touch-trade" data-action="interact" hidden disabled><svg class="glyph" aria-hidden="true"><use href="#icon-trade"></use></svg><span id="touch-trade-label">Trade</span></button>
             <button type="button" class="touch-jump" data-hold="jump" aria-label="Jump"><svg class="glyph" aria-hidden="true"><use href="#icon-jump"></use></svg><span>Jump</span></button>
-            <button type="button" class="touch-mine" data-hold="mine" aria-label="Mine"><svg class="glyph" aria-hidden="true"><use href="#icon-pick"></use></svg><span>Mine</span></button>
+            <button type="button" class="touch-mine" id="touch-mine" data-hold="mine" aria-label="Mine"><svg class="glyph" aria-hidden="true"><use href="#icon-pick"></use></svg><span>Mine</span></button>
+            <button type="button" class="touch-mine touch-place" id="touch-place" data-action="place" hidden disabled><svg class="glyph" aria-hidden="true"><use id="touch-place-icon" href="#icon-place"></use></svg><span id="touch-place-label">Place</span></button>
           </div>
         </div>
         <div class="play-coordinate" id="world-status"><span class="status-dot"></span><span id="hud-status">World saved on this device</span></div>
@@ -117,6 +146,8 @@
             <div><dt>Mine</dt><dd><kbd>Hold LMB</kbd></dd></div>
             <div><dt>Climb</dt><dd><kbd>W</kbd><kbd>S</kbd></dd></div>
             <div><dt>Trade</dt><dd><kbd>E</kbd></dd></div>
+            <div><dt>Build mode</dt><dd><kbd>B</kbd></dd></div>
+            <div><dt>Hotbar</dt><dd><kbd>1–8</kbd></dd></div>
           </dl>
         </section>
       </aside>
@@ -127,6 +158,7 @@
         <div class="equipment"><span class="dock-label">Equipped</span><strong id="hud-tool">Basic pickaxe</strong></div>
         <div class="hotbar" id="hotbar" aria-label="Equipment hotbar"></div>
         <div class="dock-actions">
+          <button type="button" class="square-button build-toggle" id="build-toggle" data-action="build" title="Build mode (B)" aria-label="Build mode" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="#icon-build"></use></svg><span>Build</span><kbd>B</kbd></button>
           <button type="button" class="square-button dock-inventory" data-action="inventory" title="Inventory (Tab)" aria-label="Inventory"><svg class="glyph" aria-hidden="true"><use href="#icon-satchel"></use></svg></button>
         </div>
         <div class="seed-readout" aria-label="World seed"><span class="dock-label">World seed</span><strong id="hud-seed">—</strong></div>

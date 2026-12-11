@@ -1,4 +1,5 @@
 import { MATERIALS, TILE } from './world.js';
+import { BUILD } from './industry.js';
 
 export const FIELD_PICK = Object.freeze({
   id: 'tool', name: 'Field Pick', description: 'The starter pick for soil, shallow stone, and copper.',
@@ -25,6 +26,10 @@ export const SHOPS = Object.freeze([
   Object.freeze({
     id: 'rustwater-exchange', name: 'Ore Exchange', type: 'exchange', district: 'Rustwater Outpost',
     x: 390, y: -110, w: 162, h: 110, doorX: 471,
+  }),
+  Object.freeze({
+    id: 'rustwater-hardware', name: 'Frame & Rail', type: 'construction', district: 'Rustwater Outpost',
+    x: 620, y: -93, w: 158, h: 93, doorX: 699, kits: Object.freeze(['ladder', 'block', 'platform', 'lamp', 'crate']),
   }),
   Object.freeze({
     id: 'highland-outfitter', name: 'Highland Forge', type: 'outfitter', district: 'Highland Junction',
@@ -71,6 +76,13 @@ export function pavedTile(tx, ty) {
   return SHOPS.some(shop => shop.x <= center && center <= shop.x + shop.w);
 }
 
+export function shopFootprint(tx, ty) {
+  const left = tx * TILE;
+  const top = ty * TILE;
+  return SHOPS.some(shop => left < shop.x + shop.w && left + TILE > shop.x
+    && top < shop.y + shop.h && top + TILE > shop.y);
+}
+
 export function districtAt(x) {
   if (x >= -312 && x <= 1464) return 'Rustwater Outpost';
   if (x >= -1872 && x < -1248) return 'Highland Junction';
@@ -91,6 +103,18 @@ export function quotePurchase(shop, id, credits, ownedPicks) {
   const item = PICKS[id];
   if (credits < item.cost) return failure(`You need ${item.cost - credits} more Credits.`);
   return { ok: true, item, cost: item.cost, credits: credits - item.cost, ownedPicks: [...ownedPicks, id] };
+}
+
+export function quoteKits(shop, id, amount, credits, inventory) {
+  const supplier = registeredShop(shop);
+  if (!supplier?.kits?.includes(id) || !Object.hasOwn(BUILD, id)) return failure('This shop does not carry that kit.');
+  if (amount !== 1 && amount !== 5) return failure('Choose one kit or a pack of five.');
+  const item = BUILD[id];
+  const cost = item.cost * amount;
+  if (!validCredits(credits) || credits < cost) return failure('More Credits are required for these supplies.');
+  const count = held(inventory, id) + amount;
+  if (!Number.isSafeInteger(count)) return failure('The stack is full.');
+  return { ok: true, item, amount, credits: credits - cost, inventory: { ...inventory, [id]: count } };
 }
 
 export function quoteSale(shop, inventory, credits, key, quantity) {

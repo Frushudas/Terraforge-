@@ -2,20 +2,22 @@
 
 Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to download the current world, or **Pause → Import Save** to load it on another device. Import validates the file before replacing the active world and keeps the previous world as a recovery point.
 
-## Schema 3
+## Schema 4
 
 | Field | Contents |
 | --- | --- |
-| `version` | Portable save schema version, currently `3` |
+| `version` | Portable save schema version, currently `4` |
 | `gameVersion` | Game release that wrote the save |
 | `worldGenerationVersion` | Algorithm for regenerating unchanged cells, currently `1` |
 | `world` | Seed, terrain generation metadata, and sparse tile edits |
 | `player` | World position in pixels and facing direction |
 | `inventory` | Item identifiers and stack counts |
-| `stats` | Samples mined, copper mined, deepest position reached, and number of samples sold |
+| `stats` | Mining, depth, trading, and construction totals, including `placed` and `machines` |
 | `credits` | Balance of Credits earned through trades |
 | `ownedPicks` | Stable identifiers for the player's pickaxes |
 | `equippedPick` | Identifier of the currently equipped pickaxe |
+| `factory` | Placed machine records and their orientations |
+| `kitGranted` | Whether the world has received its one-time construction starter kit |
 | `settings` | Control mode, audio toggle, and volume |
 | `rescueWait` | Remaining recovery cooldown in active-game seconds |
 
@@ -27,6 +29,6 @@ The game stores saves in IndexedDB and falls back to local storage when IndexedD
 
 ## Migrations
 
-The loader supports schema 1 and 2 saves. It validates the saved fields, keeps the original as a migration backup, and applies defaults for newer fields. Stage 2 worlds start Stage 3 with zero Credits, zero samples sold, and the original Field Pick owned and equipped. If validation fails, the loader preserves the old data and opens the recovery menu. A save from an unsupported newer schema remains available for a compatible build.
+The loader supports schema 1, 2, and 3 saves. It validates the saved fields, keeps the original as a migration backup, and applies defaults for newer fields. Saves from before Stage 3 begin with zero Credits, zero samples sold, and the Field Pick owned and equipped. Saves from before Stage 4 begin with no placed machines or construction totals and receive the one-time kit. If validation fails, the loader preserves the old data and opens the recovery menu. A save from an unsupported newer schema remains available for a compatible build.
 
 When adding another version, keep the old validator, migrate a copy, and test that the new validator accepts the result. Add a fixture for each older supported schema and for a migration failure. Keep the generation version tied to the algorithm that created the original world so the same seed continues to reproduce untouched terrain.

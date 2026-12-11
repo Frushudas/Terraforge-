@@ -1,4 +1,5 @@
 import { Game, START_SEED } from './game.js';
+import { BUILD } from './industry.js';
 import { Renderer } from './render.js';
 import { SaveStore } from './save.js';
 import { PICKS, quoteSale, unitPrice } from './town.js';
@@ -58,6 +59,7 @@ function useGame(next) {
 function renderHUD() {
   const nearbyLadder = Math.abs(game.player.x + game.player.width / 2 - 60) < 33 && game.depth < 11;
   const shop = game.nearbyShop;
+  const slots = equippedSlots();
   ui.render({
     depth: game.depth,
     credits: game.credits,
@@ -68,8 +70,11 @@ function renderHUD() {
     tool: game.pick.name,
     objective: game.objective(),
     resources: game.resources(),
-    hotbar: game.ownedPicks.map(id => ({ id, label: PICKS[id].name, icon: 'pick' })),
-    selected: game.ownedPicks.indexOf(game.equippedPick),
+    hotbar: slots,
+    selected: slots.findIndex(slot => slot.id === (game.buildMode ? game.buildKit : game.equippedPick)),
+    buildMode: game.buildMode,
+    removeMode: game.removeMode,
+    buildLabel: BUILD[game.buildKit].name,
     nearbyShop: shop && { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : 'Shop' },
     controls: game.settings.controls,
     status: saveState,
@@ -78,6 +83,14 @@ function renderHUD() {
       key: ui.controlMode === 'mobile' ? '↑ ↓' : 'W / S', text: 'Shaft ladder',
     } : undefined,
   });
+}
+
+function equippedSlots() {
+  if (!game.buildMode) return game.ownedPicks.map(id => ({ id, label: PICKS[id].name, icon: 'pick' }));
+  const kits = game.kits();
+  const selected = BUILD[game.buildKit];
+  if (!kits.includes(selected)) kits.unshift(selected);
+  return kits.slice(0, 8).map(kit => ({ id: kit.id, label: kit.name, icon: kit.kind, count: game.inventory[kit.id] ?? 0 }));
 }
 
 async function saveField(quiet = false, force = false) {
@@ -114,6 +127,18 @@ function pickRow(pick) {
 function shopSpec(shop) {
   if (!shop) return { title: 'Shop', body: 'Walk up to the shop door to trade.', actions: [done('Back to world')] };
   const dialog = { title: shop.name, subtitle: `${shop.district} · ${game.credits} Credits`, actions: [done('Back to world')] };
+  if (shop.kits) {
+    return {
+      ...dialog,
+      body: shopFeedback || undefined,
+      items: shop.kits.map(id => {
+        const kit = BUILD[id];
+        return { name: kit.name, description: kit.description, icon: kit.kind, meta: `${kit.cost} Credits`,
+          actions: [button('Buy 1', 'buy-kit', { value: id, disabled: game.credits < kit.cost, primary: true }),
+            button('Buy 5', 'buy-kit-pack', { value: id, disabled: game.credits < kit.cost * 5 })] };
+      }),
+    };
+  }
   if (shop.type === 'outfitter') {
     return {
       ...dialog,
@@ -150,9 +175,11 @@ function panelSpec(kind) {
       return { ...pickRow(PICKS[id]), meta: equipped ? 'Equipped' : 'Owned',
         actions: equipped ? [] : [button('Equip', 'equip-pick', { value: id })] };
     });
+    const kits = game.kits().map(kit => ({ name: kit.name, description: kit.description, icon: kit.kind,
+      meta: `×${game.inventory[kit.id]}`, actions: [button('Select', 'select-kit', { value: kit.id })] }));
     return {
       title: 'Inventory', subtitle: `${game.sampleCount} samples · ${game.credits} Credits`,
-      items: [...picks, ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
+      items: [...picks, ...kits, ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
       actions: [done('Back to world')],
     };
   }
@@ -237,9 +264,38 @@ function interactAtShop() {
 
 function equip(id) {
   if (!game.equipPick(id)) return;
+  game.buildMode = false;
   if (panel === 'inventory' || panel === 'shop') ui.dialog(panelSpec(panel));
   renderHUD();
   void saveField(true);
+}
+
+function pickSlot(index) {
+  const slot = equippedSlots()[index];
+  if (!slot) return;
+  if (game.buildMode) game.selectKit(slot.id);
+  else equip(slot.id);
+  renderHUD();
+}
+
+function buildAction(command) {
+  if (panel) return;
+  if (command === 'build') {
+    game.buildMode = !game.buildMode;
+    game.removeMode = false;
+    game.mining = null;
+    clearInput();
+  } else if (command === 'rotate' && game.buildMode) {
+    game.buildDir *= -1;
+  } else if (command === 'remove' && game.buildMode) {
+    game.removeMode = !game.removeMode;
+  } else if (command === 'place' && game.buildMode) {
+    const result = game.placeOrRemove();
+    if (result.ok) void saveField(true);
+    else game.announce(result.reason);
+  }
+  renderHUD();
+  dirtyFrame = true;
 }
 
 function settleTrade(result, message) {
@@ -278,7 +334,7 @@ async function replaceWorld(operation) {
     const snapshot = await operation();
     if (!snapshot) throw new Error('No backup is available.');
     useGame(new Game(snapshot));
-    lastSnapshot = JSON.stringify(game.snapshot());
+    lastSnapshot = JSON.stringify(snapshot);
     saveState = 'Saved on this device';
     loadFailure = '';
     closePanel();
@@ -288,6 +344,7 @@ async function replaceWorld(operation) {
   } finally {
     changingWorld = false;
   }
+  if (!panel) void saveField(true);
 }
 
 async function action({ detail: { action: command, value } }) {
@@ -298,14 +355,20 @@ async function action({ detail: { action: command, value } }) {
   if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery'].includes(command)) openPanel(command);
   if (command === 'interact') interactAtShop();
   if (command === 'hotbar' && !panel) {
-    equip(game.ownedPicks[Number(value)]);
+    pickSlot(Number(value));
     ui.canvas.focus({ preventScroll: true });
     game.audio.unlock();
   }
+  if (['build', 'rotate', 'remove', 'place'].includes(command)) buildAction(command);
+  if (command === 'select-kit' && panel === 'inventory' && game.selectKit(value)) closePanel();
   if (command === 'equip-pick' && (panel === 'inventory' || panel === 'shop')) equip(value);
   if (command === 'buy-pick' && panel === 'shop') {
     const result = game.buyPick(value);
     settleTrade(result, result.ok ? `${result.item.name} equipped.` : '');
+  }
+  if (['buy-kit', 'buy-kit-pack'].includes(command) && panel === 'shop') {
+    const result = game.buyKits(value, command === 'buy-kit' ? 1 : 5);
+    settleTrade(result, result.ok ? `${result.amount} × ${result.item.name} in your pack.` : '');
   }
   if (['sell-one', 'sell-stack', 'sell-all'].includes(command) && panel === 'shop') {
     const result = game.sellSamples(command === 'sell-all' ? undefined : value, command === 'sell-one' ? 1 : undefined);
@@ -392,8 +455,13 @@ function keyDown(event) {
     if (!event.repeat && interactAtShop()) event.preventDefault();
     return;
   }
-  if (/^Digit[1-3]$/.test(code)) {
-    if (!event.repeat) equip(game.ownedPicks[Number(code.at(-1)) - 1]);
+  if (code === 'KeyB' || code === 'KeyR' || code === 'KeyX') {
+    if (!event.repeat) buildAction({ KeyB: 'build', KeyR: 'rotate', KeyX: 'remove' }[code]);
+    event.preventDefault();
+    return;
+  }
+  if (/^Digit[1-8]$/.test(code)) {
+    if (!event.repeat) pickSlot(Number(code.at(-1)) - 1);
     return;
   }
   if (!MOVEMENT_KEYS.has(code)) return;
@@ -417,7 +485,15 @@ function syncTarget() {
 }
 
 function pointerDown(event) {
-  if (!game || panel || event.button > 0) return;
+  if (!game || panel) return;
+  if (game.buildMode && event.button === 2) {
+    event.preventDefault();
+    pointAt(event);
+    syncTarget();
+    buildAction('place');
+    return;
+  }
+  if (event.button > 0) return;
   event.preventDefault();
   const touch = event.pointerType === 'touch';
   if (touch && targetPointer.touch !== null) return;
@@ -458,7 +534,7 @@ function inputForStep() {
     x: Number(held('KeyD', 'ArrowRight') || touch.right) - Number(held('KeyA', 'ArrowLeft') || touch.left),
     y: Number(held('KeyS', 'ArrowDown') || touch.down) - Number(held('KeyW', 'ArrowUp') || touch.up),
     run: held('ShiftLeft', 'ShiftRight'),
-    mine: targetPointer.mouse !== null || touch.mine,
+    mine: !game.buildMode && (targetPointer.mouse !== null || touch.mine),
     jumpPressed: jumpQueued,
   };
   if (input.mine || keyJump || input.x || input.y) game.audio.unlock();
@@ -551,9 +627,10 @@ async function boot() {
     const saved = await store.load();
     useGame(new Game(saved, START_SEED));
     if (saved) {
-      lastSnapshot = JSON.stringify(game.snapshot());
+      lastSnapshot = JSON.stringify(saved);
       saveState = 'Saved on this device';
-    } else await saveField(true);
+    }
+    await saveField(true);
   } catch (error) {
     loadFailure = error.message || 'The local save could not be read. Import a valid save to continue.';
     saveState = 'Recovery required';

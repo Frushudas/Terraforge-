@@ -1,5 +1,12 @@
 # Terraforge changelog
 
+## 0.4.0 · Stage 4 playtest
+
+- Build on the surface or underground with placement previews, rotation, and removal. The starter kit contains blocks, platforms, ladders, lamps, and a storage crate.
+- Frame & Rail in Rustwater stocks construction supplies and storage crates.
+- Desktop and touch construction controls share the same placement rules. Schema 4 saves store placed machinery, kit status, and construction progress.
+- Chromium verified desktop placement and reclamation, including persistence across an offline reload.
+
 ## 0.3.0 · Stage 3 playtest
 
 - Rustwater Outpost and Highland Junction have physical storefronts. Approach an entrance and use E or the touch interaction control to trade.
@@ -15,7 +22,7 @@
 
 ## Development progress
 
-The build is at the Stage 3 playtest checkpoint. Stage 4 covers construction. Automation, vehicles, advanced exploration, geological events, and research codes follow in later stages.
+The build is at the Stage 4 playtest checkpoint. Stage 5 covers industrial production. Vehicles, advanced exploration, geological events, and research codes follow in later stages.
 
 ## Known limits
 

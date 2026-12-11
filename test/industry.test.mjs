@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BUILD, Factory, acceptsMaterial, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
+import { MAT, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
+
+function advance(factory, world, seconds) {
+  for (let frame = 0; frame < seconds * 30; frame++) factory.step(1 / 30, world);
+}
+
+test('a powered mining line consumes its vein and makes ingots', () => {
+  const world = new World('factory-line');
+  const factory = new Factory();
+  const bag = { miner: 1, belt: 1, crusher: 1, furnace: 1, crate: 1, generator: 1, coal: 1 };
+  const minerX = -8;
+  for (let y = 0; y < BUILD.miner.reach; y++) world.set(minerX, y, y < 3 ? MAT.COPPER : MAT.AIR);
+  for (const [id, offset] of [['generator', -2], ['miner', 0], ['belt', 1], ['crusher', 2], ['furnace', 3], ['crate', 4]]) {
+    const x = minerX + offset;
+    assert.equal(factory.place(id, x, -1, 1, world, bag).ok, true, id);
+    assert.equal(bag[id], 0);
+  }
+  assert.equal(factory.insert(minerX - 2, -1, 'coal', 1, bag).count, 1);
+
+  advance(factory, world, 20);
+
+  assert.equal(world.get(minerX, 0), MAT.AIR);
+  assert.equal(world.get(minerX, 2), MAT.AIR);
+  assert.equal(factory.at(minerX, -1).status, 'Deposit exhausted');
+  assert.equal(factory.collect(minerX + 4, -1, bag).count, 3);
+  assert.equal(bag.copper_ingot, 3);
+  assert.ok(resourceInfo('copper_ingot').value > resourceInfo('copper').value);
+  assert.equal(factory.collect(minerX + 4, -1, bag).ok, false);
+});
+
+test('power and storage constrain production and snapshots preserve partial work', () => {
+  const world = new World('bottleneck');
+  const factory = new Factory();
+  const bag = { crusher: 1, crate: 1, generator: 1, copper: 4, clay: 20, coal: 1 };
+  assert.equal(factory.place('crusher', 0, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('crate', 1, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(0, -1, 'copper', 4, bag).count, 4);
+  assert.equal(factory.insert(1, -1, 'clay', 20, bag).count, 20);
+
+  advance(factory, world, 4);
+  assert.equal(factory.at(0, -1).status, 'Needs power');
+  assert.equal(factory.at(0, -1).progress, 0);
+  assert.equal(factory.at(0, -1).buffer.length, 4);
+
+  assert.equal(factory.place('generator', -2, -1, 1, world, bag).ok, true);
+  advance(factory, world, 0.5);
+  assert.equal(factory.at(0, -1).progress, 0);
+  assert.equal(factory.insert(-2, -1, 'coal', 1, bag).count, 1);
+  advance(factory, world, 0.5);
+  const state = factory.snapshot();
+  assert.ok(factory.at(0, -1).progress > 0);
+  const restored = new Factory(state);
+  assert.deepEqual(restored.snapshot(), state);
+
+  advance(restored, world, 6);
+  assert.equal(restored.at(1, -1).buffer.length, 20);
+  assert.deepEqual(restored.at(0, -1).output, Array(4).fill('crushed_copper'));
+  assert.equal(restored.collect(1, -1, bag).count, 20);
+  advance(restored, world, 1);
+  assert.equal(restored.collect(1, -1, bag).count, 4);
+  assert.equal(bag.crushed_copper, 4);
+  assert.equal(acceptsMaterial(restored.at(0, -1), 'crushed_copper'), false);
+});
+
+test('construction rejects blocked footprints and braces only eligible ground', () => {
+  const world = new World('construction');
+  const factory = new Factory();
+  const bag = { block: 1, ladder: 1, warehouse: 1, reinforcement: 1, reinforcement_5: 1 };
+  assert.equal(factory.place('block', 1, -1, 1, world, bag, { x: TILE, y: -TILE, w: 12, h: 20 }).ok, false);
+  assert.equal(factory.place('block', 1, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('warehouse', 0, -1, 1, world, bag).ok, false);
+  assert.equal(factory.remove(1, -1, bag, world).ok, true);
+  assert.equal(bag.block, 1);
+  assert.equal(factory.place('ladder', 1, -1, 1, world, bag).ok, true);
+  assert.equal(world.get(1, -1), MAT.LADDER);
+
+  assert.equal(factory.place('reinforcement', 0, 5, 1, world, bag).ok, true);
+  assert.equal(world.isReinforced(0, 5), true);
+  assert.equal(world.isReinforced(1, 6), true);
+  assert.equal(factory.place('reinforcement_5', 0, REINFORCEMENT_LIMIT, 1, world, bag).ok, true);
+  assert.equal(world.isReinforced(0, REINFORCEMENT_LIMIT + 1), false);
+});
+
+test('multi-cell placement respects terrain, world boundaries and inventory', () => {
+  const world = new World('construction-boundaries');
+  const factory = new Factory();
+  const bag = { warehouse: 1, crate: 1, block: 1 };
+  assert.equal(factory.preview('warehouse', WORLD_HALF_WIDTH - 1, -1, 1, world, bag).ok, false);
+  assert.equal(factory.preview('warehouse', 0, WORLD_DEPTH, 1, world, bag).ok, false);
+  assert.equal(factory.preview('warehouse', 0, -2, 1, world, { warehouse: '1' }).ok, false);
+  assert.equal(factory.place('warehouse', 0, -2, -1, world, bag).ok, true);
+  assert.equal(factory.at(0, -2), factory.at(1, -2));
+  assert.equal(factory.place('crate', 1, -2, 1, world, bag).ok, false);
+  assert.equal(factory.place('block', 1, -2, 1, world, bag).ok, false);
+  assert.equal(bag.crate, 1);
+  assert.equal(factory.remove(1, -2, bag, world).build.id, 'warehouse');
+  assert.equal(factory.at(0, -2), undefined);
+  assert.equal(factory.at(1, -2), undefined);
+  assert.equal(bag.warehouse, 1);
+});
+
+test('factory snapshots reject invalid footprints and oversized machine inventories', () => {
+  const crate = { id: 'crate', x: 0, y: -2, dir: 1, buffer: ['basalt', 'copper_ingot'] };
+  const accepted = validateFactorySnapshot([crate]);
+  assert.deepEqual(accepted[0].buffer, crate.buffer);
+  assert.notEqual(accepted[0].buffer, crate.buffer);
+  assert.deepEqual(new Factory(accepted).snapshot(), accepted);
+  assert.throws(() => validateFactorySnapshot([crate, { ...crate }]), /overlap/i);
+  assert.throws(() => validateFactorySnapshot([{ ...crate, id: 'constructor' }]), /footprint/i);
+  assert.throws(() => validateFactorySnapshot([{ ...crate, x: WORLD_HALF_WIDTH }]), /footprint/i);
+  assert.throws(() => validateFactorySnapshot([{ ...crate, buffer: Array(21).fill('copper') }]), /state/i);
+  assert.throws(() => validateFactorySnapshot([{ ...crate, buffer: ['steel_pick'] }]), /state/i);
+  assert.throws(() => validateFactorySnapshot([{ ...crate, output: ['copper'] }]), /state/i);
+  assert.throws(() => validateFactorySnapshot([{ ...crate, progress: Infinity }]), /state/i);
+  assert.throws(() => validateFactorySnapshot([{ ...crate, id: 'belt', buffer: ['copper'], output: ['copper'] }]), /state/i);
+});

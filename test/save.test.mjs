@@ -29,12 +29,25 @@ function stageTwoSnapshot(seed = 'IT-0248') {
   };
 }
 
-function snapshot(seed) {
+function stageThreeSnapshot(seed) {
   const stageTwo = stageTwoSnapshot(seed);
   return {
-    ...stageTwo, version: SAVE_VERSION, gameVersion: GAME_VERSION,
+    ...stageTwo, version: 3, gameVersion: '0.3.0',
     credits: 81, equippedPick: 'iron_pick', ownedPicks: ['tool', 'iron_pick'],
     stats: { ...stageTwo.stats, sold: 7 },
+  };
+}
+
+function snapshot(seed) {
+  const stageThree = stageThreeSnapshot(seed);
+  const world = new World(stageThree.world.seed, stageThree.world);
+  world.set(6, -2, MAT.PLATFORM);
+  return {
+    ...stageThree, version: SAVE_VERSION, gameVersion: GAME_VERSION, world: world.snapshot(),
+    kitGranted: true,
+    factory: [{ id: 'crate', x: 7, y: -1, dir: 1, buffer: ['copper'], output: [], progress: 0, fuel: 0, drillDepth: 0, lane: 0 }],
+    inventory: { ...stageThree.inventory, platform: 3 },
+    stats: { ...stageThree.stats, placed: 2, machines: 1 },
   };
 }
 
@@ -68,7 +81,7 @@ test('legacy validation and migration retain the unmodified original save', asyn
   assert.equal(current.gameVersion, GAME_VERSION);
   assert.equal(current.settings.volume, 0.65);
   assert.deepEqual(current.world, legacy.world);
-  assert.deepEqual(current.stats, { ...legacy.stats, sold: 0 });
+  assert.deepEqual(current.stats, { ...legacy.stats, sold: 0, placed: 0, machines: 0 });
   assert.deepEqual(await store.backup('migration'), current);
   assert.deepEqual(JSON.parse(storage.getItem(LEGACY_KEY)), legacy);
   const records = JSON.parse(storage.getItem(store.localKey)).saves;
@@ -93,7 +106,8 @@ test('stage two upgrade preserves the world and every existing recovery point', 
   assert.deepEqual(upgraded, {
     ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION,
     credits: 0, ownedPicks: ['tool'], equippedPick: 'tool',
-    stats: { ...active.stats, sold: 0 },
+    factory: [], kitGranted: false,
+    stats: { ...active.stats, sold: 0, placed: 0, machines: 0 },
   });
   assert.equal(new World(upgraded.world.seed, upgraded.world).get(4, 0), MAT.AIR);
   let saved = JSON.parse(storage.getItem(store.localKey)).saves;
@@ -125,6 +139,30 @@ test('a portable stage two import gets new economy defaults and retains the orig
   assert.deepEqual(migrated.inventory, old.inventory);
   assert.deepEqual(migrated.player, old.player);
   assert.deepEqual(JSON.parse(storage.getItem(store.localKey)).saves['migration-v2'], old);
+});
+
+test('stage three upgrade retains economy progress and existing migration backups', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const active = stageThreeSnapshot('stage-three');
+  const migrationV2 = stageTwoSnapshot('stage-two');
+  storage.setItem(store.localKey, JSON.stringify({
+    format: 1, saves: { active, 'migration-v2': migrationV2 },
+  }));
+  const migrated = await store.load();
+  assert.deepEqual(migrated, {
+    ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION,
+    factory: [], kitGranted: false, stats: { ...active.stats, placed: 0, machines: 0 },
+  });
+  assert.deepEqual(await store.backup('migration'), migrated);
+  assert.deepEqual(await store.backup('migration-v3'), migrated);
+  assert.deepEqual(await store.backup('migration-v2'), validateSave(migrationV2));
+  await store.save({ ...migrated, kitGranted: true });
+  assert.equal((await store.load()).kitGranted, true);
+  assert.equal((await store.backup('migration')).kitGranted, false);
+  const records = JSON.parse(storage.getItem(store.localKey)).saves;
+  assert.deepEqual(records['migration-v3'], active);
+  assert.deepEqual(records['migration-v2'], migrationV2);
 });
 
 test('invalid imports and failed migration leave existing storage intact', async () => {
@@ -172,6 +210,30 @@ test('stage three validation rejects invalid currency, ownership, or sold counts
     await assert.rejects(store.import({ ...current, ...fields }), { code: 'invalid-save' });
     assert.equal(storage.getItem(store.localKey), stored);
   }
+});
+
+test('validating factory footprints and stored contents protects the current construction save', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const current = snapshot();
+  await store.save(current);
+  const stored = storage.getItem(store.localKey);
+  const [crate] = current.factory;
+  for (const factory of [
+    [{ ...crate, id: 'ladder' }], [{ ...crate, id: 'no_such_machine' }],
+    [{ ...crate, x: -4097 }], [{ ...crate, x: 1.5 }], [{ ...crate, y: 1200 }],
+    [{ ...crate, dir: 0 }], [{ ...crate, buffer: ['not_a_material'] }],
+    [{ ...crate, progress: -1 }], [crate, { ...crate }],
+  ]) {
+    await assert.rejects(store.import({ ...current, factory }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
+  const saved = await store.load();
+  assert.deepEqual(saved.factory, current.factory);
+  assert.equal(new World(saved.world.seed, saved.world).get(6, -2), MAT.PLATFORM);
+  assert.deepEqual(saved.inventory, current.inventory);
+  await assert.rejects(store.import({ ...current, kitGranted: null }), { code: 'invalid-save' });
+  await assert.rejects(store.import({ ...current, stats: { ...current.stats, placed: -1 } }), { code: 'invalid-save' });
 });
 
 test('queued save commits and a failed write preserve active and rolling backups', async () => {

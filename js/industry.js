@@ -1,0 +1,512 @@
+import { AIR, MAT, MATERIALS, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
+
+const kit = (id, name, kind, color, cost, description, properties = {}) => Object.freeze({
+  id, name, kind, color, cost, description, w: 1, h: 1, ...properties,
+});
+
+export const BUILD = Object.freeze(Object.fromEntries([
+  kit('block', 'Foundry block', 'block', '#a8a4a1', 3, 'A solid structural tile.', { tile: MAT.BRICK, solid: true }),
+  kit('platform', 'Catwalk', 'platform', '#a9987c', 4, 'A walkable ledge with room to climb through.', { tile: MAT.PLATFORM }),
+  kit('ladder', 'Ladder', 'ladder', '#d2ab67', 4, 'Climb a shaft with W and S.', { tile: MAT.LADDER }),
+  kit('lamp', 'Work lamp', 'lamp', '#ffd466', 9, 'Mount a warm light in a tunnel.', { tile: MAT.LIGHT }),
+  kit('miner', 'Core tap', 'miner', '#d5a064', 62, 'Extracts material through the ground beneath it.', {
+    rate: 1.15, capacity: 4, power: 1, hardness: 3, reach: 18, maxDepth: 160,
+  }),
+  kit('belt', 'Conveyor', 'belt', '#9c9b8a', 8, 'Carries one material at a time in its facing direction.', {
+    rate: 0.34, capacity: 1, directional: true,
+  }),
+  kit('crusher', 'Jaw crusher', 'crusher', '#d7a07d', 49, 'Grinds raw material for sale or firing.', {
+    rate: 1.05, capacity: 5, power: 1, stage: 'crushed',
+  }),
+  kit('furnace', 'Batch furnace', 'furnace', '#e69361', 72, 'Fires crushed material into a higher-value product.', {
+    rate: 1.65, capacity: 5, power: 2, stage: 'fired',
+  }),
+  kit('crate', 'Storage crate', 'crate', '#b48f63', 24, 'Stores up to 20 items from a conveyor or machine.', {
+    capacity: 20,
+  }),
+  kit('generator', 'Coal generator', 'generator', '#e7aa56', 55, 'Burns coal to supply up to four power within eight tiles.', {
+    supply: 4, radius: 8, fuelSeconds: 100, capacity: 12,
+  }),
+  kit('reinforcement', 'Timber bracing', 'reinforcement', '#d2ab67', 18, 'Stabilizes a small area in shallow ground.', {
+    tier: 1, radius: 1,
+  }),
+  kit('reinforcement_2', 'Steel bracing', 'reinforcement', '#aeb8bf', 36, 'Stabilizes deeper earth and soft rock.', {
+    tier: 2, radius: 1, research: 6,
+  }),
+  kit('reinforcement_3', 'Structural lining', 'reinforcement', '#bbbd98', 67, 'Stabilizes moderately deep excavations.', {
+    tier: 3, radius: 2, research: 14,
+  }),
+  kit('reinforcement_4', 'Rock anchors', 'reinforcement', '#d29d7e', 110, 'Stabilizes excavations in hard rock.', {
+    tier: 4, radius: 2, research: 25,
+  }),
+  kit('reinforcement_5', 'Geological stabilizer', 'reinforcement', '#a6c5a6', 188, 'Stabilizes the deepest ground eligible for reinforcement.', {
+    tier: 5, radius: 3, research: 40,
+  }),
+  kit('miner_mk2', 'Percussion tap', 'miner', '#d7aa79', 210, 'A wider, faster extractor for harder deposits.', {
+    w: 2, rate: 0.72, capacity: 8, power: 2, hardness: 5, reach: 30, maxDepth: 420, research: 9,
+  }),
+  kit('miner_mk3', 'Bore station', 'miner', '#e1be75', 495, 'Sampling bores reach deep rock through a wide drilling head.', {
+    w: 2, h: 2, rate: 0.48, capacity: 14, power: 4, hardness: 9, reach: 52, maxDepth: 1200, research: 27,
+  }),
+  kit('belt_fast', 'Fast conveyor', 'belt', '#a7b3a5', 17, 'Moves items roughly twice as fast as a standard belt.', {
+    rate: 0.16, capacity: 1, directional: true, research: 4,
+  }),
+  kit('belt_vertical', 'Vertical conveyor', 'belt', '#91b0a7', 22, 'Carries material upward or downward. Reverse to change direction.', {
+    rate: 0.29, capacity: 1, directional: true, vertical: true, research: 5,
+  }),
+  kit('splitter', 'Belt splitter', 'belt', '#deb785', 32, 'Alternates incoming items between its two output lanes.', {
+    h: 2, rate: 0.29, capacity: 1, directional: true, split: true, research: 8,
+  }),
+  kit('crusher_mk2', 'Roll crusher', 'crusher', '#dba886', 188, 'High-throughput grinding with room for larger batches.', {
+    w: 2, rate: 0.51, capacity: 12, power: 2, stage: 'crushed', research: 11,
+  }),
+  kit('furnace_mk2', 'Induction furnace', 'furnace', '#f3a268', 263, 'Fires crushed stock faster at higher power draw.', {
+    w: 2, rate: 0.72, capacity: 12, power: 3, stage: 'fired', research: 15,
+  }),
+  kit('warehouse', 'Freight bin', 'crate', '#a49d83', 124, 'A two-tile container that stores up to 100 items.', {
+    w: 2, capacity: 100, research: 8,
+  }),
+  kit('generator_mk2', 'Industrial generator', 'generator', '#edb76b', 235, 'Supplies up to 9 power within twelve tiles.', {
+    w: 2, supply: 9, radius: 12, fuelSeconds: 150, capacity: 24, research: 14,
+  }),
+].map(definition => [definition.id, definition])));
+
+const rawMaterials = new Map(MATERIALS.filter(material => material?.resource && material.value > 0)
+  .map(material => [material.key, material]));
+const metal = new Set(['copper', 'iron', 'silver', 'gold', 'titanium', 'platinum']);
+const firedNames = {
+  dirt: 'Compacted fill',
+  sand: 'Cast glass',
+  clay: 'Fired ceramic',
+  soft_stone: 'Cast stone',
+  limestone: 'Quicklime',
+  granite: 'Sintered granite',
+  coal: 'Coke',
+  quartz: 'Fused quartz',
+  crystal: 'Refined crystal',
+  exotic: 'Purified deep mineral',
+};
+const products = Object.create(null);
+for (const material of rawMaterials.values()) {
+  const { key, name, color, accent, value } = material;
+  const crushed = `crushed_${key}`;
+  const fired = metal.has(key) ? `${key}_ingot` : `fired_${key}`;
+  products[crushed] = Object.freeze({
+    key: crushed, name: `Crushed ${name.toLowerCase()}`, color, accent,
+    value: Math.max(value + 1, Math.ceil(value * 1.45)), source: key, next: fired,
+  });
+  products[fired] = Object.freeze({
+    key: fired, name: metal.has(key) ? `${name.replace(/ ore$/, '')} ingot` : firedNames[key] || `Refined ${name.toLowerCase()}`,
+    color: accent || color, value: Math.max(value + 2, Math.ceil(value * 2.45)), source: key,
+  });
+}
+export const RESOURCE_PRODUCTS = Object.freeze(products);
+export const resourceInfo = key => rawMaterials.get(key) || RESOURCE_PRODUCTS[key];
+
+const placedTiles = new Map(Object.values(BUILD).filter(build => build.tile).map(build => [build.tile, build.id]));
+const MAX_MACHINES = 15000;
+const cellKey = (x, y) => `${x},${y}`;
+const failure = reason => ({ ok: false, reason });
+const success = result => ({ ok: true, ...result });
+const inBounds = (build, x, y) => Number.isSafeInteger(x) && Number.isSafeInteger(y) &&
+  x >= -WORLD_HALF_WIDTH && x + build.w <= WORLD_HALF_WIDTH && y + build.h <= WORLD_DEPTH;
+const stock = (inventory, key) => {
+  const count = inventory?.[key];
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+};
+
+function addItem(inventory, key, amount) {
+  inventory[key] = stock(inventory, key) + amount;
+}
+
+function storeItems(inventory, items) {
+  if (!inventory) return false;
+  const updated = new Map();
+  for (const key of items) {
+    const count = (updated.get(key) ?? stock(inventory, key)) + 1;
+    if (!Number.isSafeInteger(count)) return false;
+    updated.set(key, count);
+  }
+  for (const [key, count] of updated) inventory[key] = count;
+  return true;
+}
+
+function overlapsPlayer(build, x, y, player) {
+  if (!player || (build.tile && !build.solid)) return false;
+  const width = player.width ?? player.w;
+  const height = player.height ?? player.h;
+  return player.x < (x + build.w) * TILE && player.x + width > x * TILE &&
+    player.y < (y + build.h) * TILE && player.y + height > y * TILE;
+}
+
+function makeObject(id, x, y, dir, saved = {}) {
+  return {
+    id, x, y, dir,
+    buffer: Array.isArray(saved.buffer) ? saved.buffer.slice() : [],
+    output: Array.isArray(saved.output) ? saved.output.slice() : [],
+    progress: saved.progress || 0,
+    fuel: saved.fuel ?? 0,
+    drillDepth: saved.drillDepth || 0,
+    lane: saved.lane || 0,
+    active: false,
+    powered: false,
+    status: 'Installed',
+  };
+}
+
+function supportsInput(build, key) {
+  if (build.kind === 'generator') return key === 'coal' || key === 'fired_coal';
+  if (!resourceInfo(key)) return false;
+  if (build.kind === 'crusher') return rawMaterials.has(key);
+  if (build.kind === 'furnace') return Boolean(RESOURCE_PRODUCTS[key]?.next);
+  return build.kind === 'crate' || build.kind === 'belt';
+}
+
+function supportsOutput(build, key) {
+  if (build.kind === 'miner') return rawMaterials.has(key);
+  if (build.kind === 'crusher') return Boolean(RESOURCE_PRODUCTS[key]?.next);
+  if (build.kind === 'furnace') return Boolean(RESOURCE_PRODUCTS[key] && !RESOURCE_PRODUCTS[key].next);
+  return build.kind === 'belt' && Boolean(resourceInfo(key));
+}
+
+function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane }) {
+  return { id, x, y, dir, buffer: buffer.slice(), output: output.slice(), progress, fuel, drillDepth, lane };
+}
+
+function validItems(items, capacity, accepts) {
+  if (!Array.isArray(items) || items.length > capacity) return false;
+  for (const key of items) {
+    if (typeof key !== 'string' || !accepts(key)) return false;
+  }
+  return true;
+}
+
+export function validateFactorySnapshot(snapshot) {
+  if (!Array.isArray(snapshot) || snapshot.length > MAX_MACHINES) throw new TypeError('Invalid factory layout.');
+  const occupied = new Set();
+  return Array.from(snapshot, saved => {
+    const build = Object.hasOwn(BUILD, saved?.id) && BUILD[saved.id];
+    if (!build || build.tile || build.tier || !inBounds(build, saved.x, saved.y)) {
+      throw new TypeError('Invalid machine footprint.');
+    }
+    const { id, x, y, dir, buffer = [], output = [], progress = 0, fuel = 0, drillDepth = 0, lane = 0 } = saved;
+    const axis = build.vertical ? 2 : 1;
+    if ((dir !== axis && dir !== -axis) ||
+      !validItems(buffer, build.capacity, key => supportsInput(build, key)) ||
+      !validItems(output, build.kind === 'belt' ? 1 - buffer.length : build.capacity, key => supportsOutput(build, key)) ||
+      !Number.isFinite(progress) || progress < 0 || progress >= 1 ||
+      !Number.isFinite(fuel) || fuel < 0 || fuel > (build.fuelSeconds ?? 0) * 1.8 ||
+      !Number.isInteger(drillDepth) || drillDepth < 0 || drillDepth >= (build.reach ?? 1) ||
+      !Number.isInteger(lane) || lane < 0 || lane > (build.split ? 1 : 0)) {
+      throw new TypeError('Invalid machine state.');
+    }
+    for (let dy = 0; dy < build.h; dy++) {
+      for (let dx = 0; dx < build.w; dx++) {
+        const key = cellKey(x + dx, y + dy);
+        if (occupied.has(key)) throw new TypeError('Overlapping machine footprints.');
+        occupied.add(key);
+      }
+    }
+    return storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane });
+  });
+}
+
+export function acceptsMaterial(object, key) {
+  const build = Object.hasOwn(BUILD, object?.id) && BUILD[object.id];
+  return Boolean(build && supportsInput(build, key));
+}
+
+function freeInputSlots(object, build) {
+  return build.capacity - object.buffer.length - (build.kind === 'belt' ? object.output.length : 0);
+}
+
+function outputKey(build, input) {
+  if (build.kind === 'crusher') return `crushed_${input}`;
+  return RESOURCE_PRODUCTS[input]?.next;
+}
+
+function findDeposit(machine, build, world) {
+  for (let offset = 0; offset < build.w; offset++) {
+    const x = machine.x + offset;
+    for (let depth = 0; depth < build.reach; depth++) {
+      const y = machine.y + build.h + depth;
+      const material = MATERIALS[world.get(x, y)];
+      if (!material?.solid) continue;
+      if (!rawMaterials.has(material.key) || material.hardness > build.hardness) break;
+      return { x, y, depth, resource: material.key };
+    }
+  }
+  return null;
+}
+
+function reinforcementCells(build, x, y, world) {
+  const cells = [];
+  for (let dy = -build.radius; dy <= build.radius; dy++) {
+    for (let dx = -build.radius; dx <= build.radius; dx++) {
+      const tx = x + dx;
+      const ty = y + dy;
+      if (world.reinforcementTier(tx, ty) <= build.tier && !world.isReinforced(tx, ty)) cells.push([tx, ty]);
+    }
+  }
+  return cells;
+}
+
+function outlet(machine, build, lane) {
+  const { x, y, dir } = machine;
+  if (build.vertical) return [x, y + (dir === 2 ? -1 : build.h)];
+  const side = dir === -1 ? x - 1 : x + build.w;
+  return [side, build.split ? y + lane : y + build.h - 1];
+}
+
+function inRange(source, target, radius) {
+  const a = BUILD[source.id];
+  const b = BUILD[target.id];
+  return Math.hypot(source.x + a.w / 2 - target.x - b.w / 2,
+    source.y + a.h / 2 - target.y - b.h / 2) <= radius;
+}
+
+export class Factory {
+  constructor(snapshot = []) {
+    this.objects = [];
+    this.cells = new Map();
+    for (const saved of validateFactorySnapshot(snapshot)) {
+      this.#add(makeObject(saved.id, saved.x, saved.y, saved.dir, saved));
+    }
+  }
+
+  #add(object) {
+    const build = BUILD[object.id];
+    this.objects.push(object);
+    for (let dy = 0; dy < build.h; dy++) {
+      for (let dx = 0; dx < build.w; dx++) {
+        this.cells.set(cellKey(object.x + dx, object.y + dy), object);
+      }
+    }
+  }
+
+  #discard(object) {
+    const build = BUILD[object.id];
+    this.objects.splice(this.objects.indexOf(object), 1);
+    for (let dy = 0; dy < build.h; dy++) {
+      for (let dx = 0; dx < build.w; dx++) {
+        this.cells.delete(cellKey(object.x + dx, object.y + dy));
+      }
+    }
+  }
+
+  at(x, y) {
+    return this.cells.get(cellKey(x, y));
+  }
+
+  preview(id, x, y, dir, world, inventory, player) {
+    const build = Object.hasOwn(BUILD, id) && BUILD[id];
+    if (!build || !Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return failure('Choose a grid cell.');
+    if (!inBounds(build, x, y)) return failure('The footprint lies beyond the world boundary.');
+    if (!stock(inventory, id)) return failure(`No ${build.name.toLowerCase()} in your pack.`);
+    const facing = build.vertical ? (dir < 0 ? -2 : 2) : (dir < 0 ? -1 : 1);
+    if (build.tier) {
+      const needed = world.reinforcementTier(x, y);
+      if (!Number.isFinite(needed)) return failure('This cell lies outside the reinforcement zone.');
+      if (build.tier < needed) return failure(`Ground requires ${BUILD[`reinforcement_${needed}`]?.name || 'stronger bracing'}.`);
+      const cells = reinforcementCells(build, x, y, world);
+      if (!cells.length) return failure('This area is already stabilized.');
+      return success({ build, dir: facing, cells });
+    }
+    if (!build.tile && this.objects.length >= MAX_MACHINES) return failure('The factory has reached its machine limit.');
+    for (let dy = 0; dy < build.h; dy++) {
+      for (let dx = 0; dx < build.w; dx++) {
+        if (world.get(x + dx, y + dy) !== AIR || this.at(x + dx, y + dy)) return failure('The footprint is blocked.');
+      }
+    }
+    if (overlapsPlayer(build, x, y, player)) return failure('Step clear of the footprint.');
+    if (build.kind === 'miner') {
+      if (world.depthAt(x, y) > build.maxDepth) return failure('The drill cannot operate at this depth.');
+      const foundation = MATERIALS[world.get(x, y + build.h)];
+      if (!foundation?.solid || !rawMaterials.has(foundation.key)) return failure('Place the drill directly above natural ground.');
+      if (!findDeposit({ x, y, drillDepth: 0 }, build, world)) return failure('No drillable material beneath this footprint.');
+    }
+    return success({ build, dir: facing });
+  }
+
+  place(id, x, y, dir, world, inventory, player) {
+    const check = this.preview(id, x, y, dir, world, inventory, player);
+    if (!check.ok) return check;
+    const { build } = check;
+    let object;
+    if (build.tier) {
+      for (const [tx, ty] of check.cells) world.reinforce(tx, ty, build.tier);
+    } else if (build.tile) {
+      if (!world.set(x, y, build.tile)) return failure('This cell cannot hold construction.');
+    } else {
+      object = makeObject(id, x, y, check.dir);
+      this.#add(object);
+    }
+    addItem(inventory, id, -1);
+    return success({ object, build });
+  }
+
+  remove(x, y, inventory, world) {
+    if (!inventory) return failure('Your pack is unavailable.');
+    const object = this.at(x, y);
+    if (object) {
+      if (!storeItems(inventory, [...object.buffer, ...object.output, object.id])) return failure('Your pack cannot hold the recovered items.');
+      this.#discard(object);
+      return success({ object, build: BUILD[object.id], count: 1 });
+    }
+    const id = world && placedTiles.get(world.get(x, y));
+    if (id && stock(inventory, id) === Number.MAX_SAFE_INTEGER) return failure('Your pack cannot hold another kit.');
+    if (!id || !world.set(x, y, AIR)) return failure('No construction to recover here.');
+    addItem(inventory, id, 1);
+    return success({ build: BUILD[id], count: 1 });
+  }
+
+  collect(x, y, inventory) {
+    const object = this.at(x, y);
+    if (!object) return failure('No machine here.');
+    const { kind } = BUILD[object.id];
+    const stored = kind === 'crate' ? object.buffer : object.output;
+    const count = stored.length;
+    if (!count) return failure('Nothing ready for collection.');
+    if (!storeItems(inventory, stored)) return failure('Your pack cannot hold the collected items.');
+    stored.length = 0;
+    return success({ object, count });
+  }
+
+  insert(x, y, material, count, inventory) {
+    const object = this.at(x, y);
+    if (!object) return failure('No machine here.');
+    const build = BUILD[object.id];
+    if (!supportsInput(build, material)) return failure(`${build.name} cannot use that material.`);
+    const available = stock(inventory, material);
+    if (!Number.isSafeInteger(count) || count < 1) return failure('Choose a positive item count.');
+    const requested = count;
+    const amount = Math.min(requested, available, freeInputSlots(object, build));
+    if (!amount) return failure(available ? 'No input space available.' : 'No material in your pack.');
+    for (let i = 0; i < amount; i++) object.buffer.push(material);
+    addItem(inventory, material, -amount);
+    return success({ object, count: amount });
+  }
+
+  onQuake(world) {
+    let count = 0;
+    for (const object of this.objects.slice()) {
+      const build = BUILD[object.id];
+      let buried = false;
+      for (let dy = 0; dy < build.h && !buried; dy++) {
+        for (let dx = 0; dx < build.w; dx++) {
+          const material = MATERIALS[world.get(object.x + dx, object.y + dy)];
+          if (material?.solid) buried = true;
+        }
+      }
+      if (buried) {
+        this.#discard(object);
+        count++;
+      } else if (build.kind === 'miner' && !world.isReinforced(object.x, object.y + build.h)) {
+        object.drillDepth = 0;
+      }
+    }
+    return count;
+  }
+
+  step(dt, world) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    const seconds = Math.min(dt, 0.1);
+    const supplies = [];
+    for (const machine of this.objects) {
+      const build = BUILD[machine.id];
+      machine.active = false;
+      machine.powered = !build.power;
+      if (build.kind !== 'generator') continue;
+      if (machine.fuel <= 0 && machine.buffer.length) {
+        const fuel = machine.buffer.shift();
+        machine.fuel = build.fuelSeconds * (fuel === 'fired_coal' ? 1.8 : 1);
+      }
+      machine.status = machine.fuel > 0 ? 'Ready' : 'Needs coal';
+      if (machine.fuel > 0) supplies.push({ machine, build, left: build.supply });
+    }
+
+    for (const machine of this.objects) {
+      const build = BUILD[machine.id];
+      if (build.kind === 'generator') continue;
+      if (build.kind === 'crate') {
+        machine.status = machine.buffer.length >= build.capacity ? 'Storage full' : 'Ready';
+        continue;
+      }
+      const belt = build.kind === 'belt';
+      const source = build.kind === 'miner';
+      const hasInput = source || machine.buffer.length > 0;
+      const room = machine.output.length < (belt ? 1 : build.capacity);
+      if (!hasInput || !room) {
+        machine.status = room ? 'Waiting for input' : 'Output blocked';
+        continue;
+      }
+      let deposit;
+      if (source) {
+        deposit = findDeposit(machine, build, world);
+        if (!deposit) {
+          machine.status = 'Deposit exhausted';
+          continue;
+        }
+      }
+      if (build.power) {
+        const supply = supplies.find(record => record.left >= build.power &&
+          inRange(record.machine, machine, record.build.radius));
+        if (!supply) {
+          machine.status = 'Needs power';
+          continue;
+        }
+        supply.left -= build.power;
+        machine.powered = true;
+      }
+      machine.active = true;
+      machine.status = belt ? 'Transporting' : 'Working';
+      machine.progress += seconds / build.rate;
+      if (machine.progress < 1) continue;
+      machine.progress -= 1;
+      if (source) {
+        if (world.set(deposit.x, deposit.y, AIR)) {
+          machine.drillDepth = deposit.depth;
+          machine.output.push(deposit.resource);
+        }
+      } else {
+        const input = machine.buffer.shift();
+        machine.output.push(belt ? input : outputKey(build, input));
+      }
+      if (belt && machine.output.length) machine.progress = 0;
+    }
+
+    const transfers = [];
+    for (const source of this.objects) {
+      if (!source.output.length) continue;
+      const build = BUILD[source.id];
+      const lanes = build.split ? [source.lane, 1 - source.lane] : [0];
+      const key = source.output[0];
+      for (const lane of lanes) {
+        const target = this.at(...outlet(source, build, lane));
+        const targetBuild = target && BUILD[target.id];
+        if (!target || target === source || freeInputSlots(target, targetBuild) <= 0 || !supportsInput(targetBuild, key)) continue;
+        transfers.push({ source, target, key, lane });
+        break;
+      }
+    }
+    for (const { source, target, key, lane } of transfers) {
+      const targetBuild = BUILD[target.id];
+      if (freeInputSlots(target, targetBuild) <= 0 || source.output[0] !== key) continue;
+      source.output.shift();
+      target.buffer.push(key);
+      if (BUILD[source.id].split) source.lane = 1 - lane;
+    }
+
+    for (const supply of supplies) {
+      const demand = supply.build.supply - supply.left;
+      if (!demand) continue;
+      supply.machine.active = true;
+      supply.machine.status = `${demand}/${supply.build.supply} power`;
+      supply.machine.fuel = Math.max(0, supply.machine.fuel - seconds * demand / supply.build.supply);
+    }
+  }
+
+  snapshot() {
+    return this.objects.map(storedFields);
+  }
+}

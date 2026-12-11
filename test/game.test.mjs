@@ -109,3 +109,36 @@ test('visiting shops turns copper into a durable upgrade that opens harder rock'
   advance(restored, 140, { ...idle, mine: true });
   assert.equal(restored.inventory.iron, 1);
 });
+
+test('construction is placed, persisted, and recovered without duplicating kits', () => {
+  const game = new Game();
+  const stock = game.inventory.ladder;
+  assert.equal(game.selectKit('ladder'), true);
+  game.setTarget(3.5 * TILE, -0.5 * TILE);
+  assert.equal(game.placedPreview.valid, true);
+  assert.equal(game.placeOrRemove().ok, true);
+  assert.equal(game.world.get(3, -1), MAT.LADDER);
+  assert.equal(game.inventory.ladder, stock - 1);
+  assert.equal(game.placeOrRemove().ok, false);
+  const restored = new Game(game.snapshot());
+  assert.equal(restored.inventory.ladder, stock - 1);
+  restored.buildMode = true;
+  restored.removeMode = true;
+  restored.setTarget(3.5 * TILE, -0.5 * TILE);
+  assert.equal(restored.placeOrRemove().ok, true);
+  assert.equal(restored.inventory.ladder, stock);
+  restored.setTarget(2.5 * TILE, -0.5 * TILE);
+  assert.equal(restored.placeOrRemove().ok, false);
+});
+
+test('building protects the player and places machine footprints', () => {
+  const game = new Game();
+  game.selectKit('block');
+  game.setTarget(4.5 * TILE, -0.5 * TILE);
+  assert.equal(game.placedPreview.valid, false);
+  game.selectKit('crate');
+  game.setTarget(6.5 * TILE, -0.5 * TILE);
+  assert.equal(game.placeOrRemove().ok, true);
+  assert.equal(game.factory.at(6, -1).id, 'crate');
+  assert.equal(new Game(game.snapshot()).factory.at(6, -1).id, 'crate');
+});

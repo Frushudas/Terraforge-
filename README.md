@@ -1,6 +1,6 @@
 # Terraforge
 
-Terraforge is a single-player browser game about exploring a continuous underground, mining minerals, and trading at surface towns. The Stage 3 playtest includes physical shops and Credits. [Development changelog](./CHANGELOG.md)
+Terraforge is a single-player browser game about exploring a continuous underground, mining minerals, trading at surface towns, and building a worksite. [Development changelog](./CHANGELOG.md)
 
 ## Play locally
 
@@ -15,16 +15,23 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Sprint and jump | Shift and Space |
 | Aim and mine | Point and hold the left mouse button |
 | Open a nearby shop | E |
+| Toggle Build mode | B |
+| Place selected construction | Right-click |
+| Rotate construction or toggle removal | R or X |
 | Inventory | Tab |
 | Pause or close a panel | Esc |
 
-On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront and tap **Interact** to trade. Change input modes in Settings. Landscape leaves the most room for the playfield.
+On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront and tap **Interact** to trade. Open **Build** to use the construction controls. Change input modes in Settings. Landscape leaves the most room for the playfield.
 
-## Stage 3 playtest
+## Mine and trade
 
 Hold Mine on a reachable tile until it breaks. The ladder at Rustwater reaches copper and other shallow seams. Bring recovered samples to the **Ore Exchange** in Rustwater or **Junction Assay** in Highland Junction and sell them for Credits.
 
 **Rustwater Supply** sells the iron pick for 40 Credits. **Highland Forge** also stocks the steel pick for 165 Credits. Upgraded picks work harder formations and speed up excavation.
+
+## Stage 4 construction
+
+Each world receives a starter kit of blocks, platforms, ladders, lamps, and a storage crate once. Enter Build mode and select a piece from your pack. Aim at a reachable tile and check the placement preview before placing it. Use removal mode to reclaim placed pieces for your next build. The same controls work above ground and in excavated rooms. **Frame & Rail** at Rustwater sells more supplies.
 
 ## Save and move a world
 

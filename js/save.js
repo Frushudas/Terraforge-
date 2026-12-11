@@ -1,21 +1,23 @@
+import { validateFactorySnapshot } from './industry.js';
 import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
 
-export const SAVE_VERSION = 3;
-export const GAME_VERSION = '0.3.0';
+export const SAVE_VERSION = 4;
+export const GAME_VERSION = '0.4.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
 const LEGACY_KEY = 'terraforge.frontier.v1';
 const OBJECT_STORE = 'worlds';
-const MIGRATIONS = { 1: 'migration', 2: 'migration-v2' };
+const MIGRATIONS = { 1: 'migration', 2: 'migration-v2', 3: 'migration-v3' };
 const MIGRATION_RECORDS = Object.values(MIGRATIONS);
 const BACKUPS = {
   rolling: ['rolling'],
   displaced: ['displaced'],
-  migration: ['migration-v2', 'migration'],
+  migration: ['migration-v3', 'migration-v2', 'migration'],
   'migration-v1': ['migration'],
   'migration-v2': ['migration-v2'],
+  'migration-v3': ['migration-v3'],
 };
 const RECORDS = ['active', 'rolling', 'displaced', ...MIGRATION_RECORDS];
 const INSTALLATION_PATH = new URL('../', import.meta.url).pathname;
@@ -144,7 +146,7 @@ function validateFields(input, legacy) {
   };
 }
 
-function validateCurrent(input) {
+function validateEconomy(input) {
   const { credits, equippedPick, ownedPicks } = input;
   if (!Array.isArray(ownedPicks) || !ownedPicks.includes('tool') || !ownedPicks.includes(equippedPick)) {
     invalid('owned picks');
@@ -154,7 +156,6 @@ function validateCurrent(input) {
 
   const core = validateFields(input, false);
   return {
-    version: SAVE_VERSION,
     ...core,
     credits: count(credits, 'credits'),
     equippedPick,
@@ -163,14 +164,45 @@ function validateCurrent(input) {
   };
 }
 
+function validateCurrent(input) {
+  const core = validateEconomy(input);
+  if (typeof input.kitGranted !== 'boolean') invalid('construction kit status');
+  let factory;
+  try {
+    factory = validateFactorySnapshot(input.factory);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    invalid('factory machines');
+  }
+  return {
+    version: SAVE_VERSION,
+    ...core,
+    factory,
+    kitGranted: input.kitGranted,
+    stats: {
+      ...core.stats,
+      placed: count(input.stats.placed, 'construction count'),
+      machines: count(input.stats.machines, 'placed-machine count'),
+    },
+  };
+}
+
+function validatePrevious(input, version) {
+  if (version === 3) return validateEconomy(input);
+  const core = validateFields(input, version === 1);
+  return {
+    ...core, credits: 0, equippedPick: 'tool', ownedPicks: ['tool'],
+    stats: { ...core.stats, sold: 0 },
+  };
+}
+
 function migrate(core) {
   return validateCurrent({
     ...core,
     gameVersion: GAME_VERSION,
-    credits: 0,
-    equippedPick: 'tool',
-    ownedPicks: ['tool'],
-    stats: { ...core.stats, sold: 0 },
+    factory: [],
+    kitGranted: false,
+    stats: { ...core.stats, placed: 0, machines: 0 },
   });
 }
 
@@ -186,7 +218,7 @@ function saveVersion(value) {
 export function validateSave(value) {
   const version = saveVersion(value);
   if (version === SAVE_VERSION) return validateCurrent(value);
-  return migrate(validateFields(value, version === 1));
+  return migrate(validatePrevious(value, version));
 }
 
 function migrationBackup(raw, records) {
@@ -386,7 +418,7 @@ export class SaveStore {
         const value = validateCurrent(records.active);
         return { value, write: transferred ? { active: value } : undefined };
       }
-      const checked = validateFields(records.active, version === 1);
+      const checked = validatePrevious(records.active, version);
       const write = migrationBackup(records.active, records);
       try {
         const value = migrate(checked);

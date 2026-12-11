@@ -1,13 +1,16 @@
 import { AIR, MAT, MATERIALS, TILE, World } from './world.js';
 import { FieldAudio } from './audio.js';
+import { BUILD, Factory } from './industry.js';
 import { bodyIsBlocked, clearLine, createPlayer, stepPlayer } from './player.js';
 import { GAME_VERSION, SAVE_VERSION, WORLD_GENERATION_VERSION } from './save.js';
-import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quotePurchase, quoteSale } from './town.js';
+import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quoteKits, quotePurchase, quoteSale, shopFootprint } from './town.js';
 
 export const START_SEED = 'TF-0248';
 export { FIELD_PICK, GAME_VERSION };
 const RESCUE_COOLDOWN = 180;
 const MAX_PARTICLES = 150;
+const START_KITS = Object.freeze({ ladder: 12, block: 10, platform: 6, lamp: 3, crate: 1 });
+const BUILT_TILES = new Set([MAT.BRICK, MAT.PLATFORM, MAT.LADDER, MAT.LIGHT]);
 const resourceByKey = new Map(MATERIALS.filter(material => material.value > 0).map(material => [material.key, material]));
 const tileAt = value => Math.floor(value / TILE);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -20,13 +23,24 @@ export class Game {
     this.player = createPlayer(saved.player);
     this.inventory = Object.create(null);
     for (const [key, amount] of Object.entries(saved.inventory ?? {})) {
-      if (resourceByKey.has(key) && count(amount)) this.inventory[key] = amount;
+      if ((resourceByKey.has(key) || Object.hasOwn(BUILD, key)) && count(amount)) this.inventory[key] = amount;
     }
+    if (!saved.kitGranted) {
+      for (const [id, quantity] of Object.entries(START_KITS)) {
+        this.inventory[id] = Math.min(Number.MAX_SAFE_INTEGER, (this.inventory[id] ?? 0) + quantity);
+      }
+    }
+    this.factory = new Factory(saved.factory);
+    this.buildMode = false;
+    this.removeMode = false;
+    this.buildKit = 'ladder';
+    this.buildDir = 1;
     this.credits = count(saved.credits);
     this.ownedPicks = [...new Set([FIELD_PICK.id, ...(saved.ownedPicks ?? []).filter(id => Object.hasOwn(PICKS, id))])];
     this.equippedPick = this.ownedPicks.includes(saved.equippedPick) ? saved.equippedPick : FIELD_PICK.id;
     this.stats = { mined: count(saved.stats?.mined), copper: count(saved.stats?.copper),
-      deepest: count(saved.stats?.deepest), sold: count(saved.stats?.sold) };
+      deepest: count(saved.stats?.deepest), sold: count(saved.stats?.sold),
+      placed: count(saved.stats?.placed), machines: count(saved.stats?.machines) };
     this.settings = { controls: 'auto', sound: true, volume: 0.65, ...saved.settings };
     this.camera = { x: 0, y: 0, ready: false };
     this.target = null;
@@ -63,14 +77,16 @@ export class Game {
     return 'Lower Rock';
   }
 
-  get sampleCount() { return Object.values(this.inventory).reduce((total, held) => total + held, 0); }
+  get sampleCount() { return this.resources().reduce((total, item) => total + item.count, 0); }
 
   resources() {
-    return Object.entries(this.inventory).filter(([, amount]) => amount > 0).map(([key, amount]) => {
+    return Object.entries(this.inventory).filter(([key, amount]) => amount > 0 && resourceByKey.has(key)).map(([key, amount]) => {
       const material = resourceByKey.get(key);
       return { key, name: material.name, count: amount, color: material.accent, description: material.description };
     });
   }
+
+  kits() { return Object.values(BUILD).filter(kit => this.inventory[kit.id] > 0); }
 
   snapshot() {
     return {
@@ -83,6 +99,8 @@ export class Game {
       credits: this.credits,
       ownedPicks: this.ownedPicks.slice(),
       equippedPick: this.equippedPick,
+      kitGranted: true,
+      factory: this.factory.snapshot(),
       stats: { ...this.stats },
       settings: { ...this.settings },
       rescueWait: Math.ceil(this.rescueWait),
@@ -123,6 +141,66 @@ export class Game {
     return result;
   }
 
+  buyKits(id, amount) {
+    const result = quoteKits(this.nearbyShop, id, amount, this.credits, this.inventory);
+    if (!result.ok) return result;
+    this.credits = result.credits;
+    this.inventory = result.inventory;
+    this.audio.confirm();
+    return result;
+  }
+
+  selectKit(id) {
+    if (!Object.hasOwn(BUILD, id) || !this.inventory[id]) return false;
+    this.buildKit = id;
+    this.buildMode = true;
+    this.removeMode = false;
+    this.mining = null;
+    return true;
+  }
+
+  get placedPreview() {
+    if (!this.buildMode || !this.target) return null;
+    const { tx, ty } = this.target;
+    const build = BUILD[this.buildKit];
+    const object = this.factory.at(tx, ty);
+    const footprint = this.removeMode && object ? BUILD[object.id] : build;
+    const preview = { tx: this.removeMode && object ? object.x : tx, ty: this.removeMode && object ? object.y : ty,
+      targetX: tx, targetY: ty, w: footprint.w, h: footprint.h,
+      id: footprint.id, dir: this.buildDir, removing: this.removeMode, valid: false };
+    if (!this.canReach(tx, ty, 5.5)) return { ...preview, reason: 'Move closer to a clear placement site.' };
+    if (this.removeMode) {
+      const tile = this.world.get(tx, ty);
+      const starterShaft = tile === MAT.LADDER && tx === 2 && ty >= -1 && ty <= 10;
+      const valid = !starterShaft && (Boolean(object) || BUILT_TILES.has(tile));
+      return { ...preview, valid, reason: starterShaft ? 'The shaft ladder is permanent.' : 'No construction here.' };
+    }
+    for (let dy = 0; dy < build.h; dy++) {
+      for (let dx = 0; dx < build.w; dx++) {
+        if (shopFootprint(tx + dx, ty + dy)) return { ...preview, reason: 'Keep shop entrances clear.' };
+      }
+    }
+    const result = this.factory.preview(this.buildKit, tx, ty, this.buildDir, this.world, this.inventory, this.player);
+    return { ...preview, valid: result.ok, reason: result.reason, cells: result.cells };
+  }
+
+  placeOrRemove() {
+    const preview = this.placedPreview;
+    if (!preview?.valid) return { ok: false, reason: preview?.reason || 'Aim at a tile to build.' };
+    const { targetX, targetY } = preview;
+    const result = this.removeMode ? this.factory.remove(targetX, targetY, this.inventory, this.world)
+      : this.factory.place(this.buildKit, targetX, targetY, this.buildDir, this.world, this.inventory, this.player);
+    if (result.ok) {
+      if (!this.removeMode) {
+        this.stats.placed++;
+        if (result.object) this.stats.machines++;
+      }
+      this.player.building = 0.28;
+      this.audio.confirm();
+    }
+    return result;
+  }
+
   announce(message) {
     if (this.noticeText === message && this.time - this.lastNoticeAt < 2.4) return;
     this.lastNoticeAt = this.time;
@@ -149,7 +227,7 @@ export class Game {
   rescue() {
     if (this.depth < 2 || this.rescueWait > 0) return false;
     for (const key of Object.keys(this.inventory)) {
-      this.inventory[key] -= Math.ceil(this.inventory[key] * 0.25);
+      if (resourceByKey.has(key)) this.inventory[key] -= Math.ceil(this.inventory[key] * 0.25);
     }
     this.resetPosition();
     this.rescueWait = RESCUE_COOLDOWN;
@@ -167,11 +245,11 @@ export class Game {
     this.target = { tx, ty, valid: this.canReach(tx, ty) };
   }
 
-  canReach(tx, ty) {
+  canReach(tx, ty, reach = this.pick.reach) {
     const { x, y, width, height } = this.player;
     const ox = x + width * 0.5;
     const oy = y + height * 0.48;
-    return Math.hypot((tx + 0.5) * TILE - ox, (ty + 0.5) * TILE - oy) <= this.pick.reach * TILE
+    return Math.hypot((tx + 0.5) * TILE - ox, (ty + 0.5) * TILE - oy) <= reach * TILE
       && clearLine(this.world, ox, oy, tx, ty);
   }
 
@@ -238,7 +316,8 @@ export class Game {
     this.time += dt;
     this.rescueWait = Math.max(0, this.rescueWait - dt);
     stepPlayer(this.world, this.player, input, dt);
-    this.mine(dt, input.mine);
+    this.player.building = Math.max(0, (this.player.building ?? 0) - dt);
+    this.mine(dt, input.mine && !this.buildMode);
     this.stats.deepest = Math.max(this.stats.deepest, this.depth);
     if (this.player.grounded && Math.abs(this.player.vx) > 40 && this.time >= this.footstepAt) {
       this.footstepAt = this.time + (input.run ? 0.23 : 0.31);
@@ -284,6 +363,9 @@ export class Game {
     if (!this.ownedPicks.includes('iron_pick')) return { title: 'Upgrade your pickaxe',
       description: 'Buy an iron pick at Rustwater Supply. It can cut limestone and iron ore.',
       progress: Math.min(this.credits, PICKS.iron_pick.cost), max: PICKS.iron_pick.cost };
+    if (!this.stats.placed) return { title: 'Build your first access',
+      description: 'Select a ladder or lamp from your pack. Use Build to place it in an open tile.',
+      progress: 0, max: 1 };
     if (!this.ownedPicks.includes('steel_pick')) return { title: 'Find Highland Forge',
       description: 'Head west to Highland Junction for a steel pickaxe that can cut granite and quartz.',
       progress: Math.min(this.credits, PICKS.steel_pick.cost), max: PICKS.steel_pick.cost };

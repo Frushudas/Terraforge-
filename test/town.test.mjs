@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPlayer } from '../js/player.js';
-import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quotePurchase, quoteSale, unitPrice } from '../js/town.js';
+import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quoteKits, quotePurchase, quoteSale, unitPrice } from '../js/town.js';
 import { MAT, MATERIALS, TILE, World } from '../js/world.js';
 
-const [supply, exchange, forge, assay] = SHOPS;
+const shop = id => SHOPS.find(entry => entry.id === id);
+const supply = shop('rustwater-outfitter');
+const exchange = shop('rustwater-exchange');
+const forge = shop('highland-outfitter');
+const assay = shop('highland-exchange');
 
 test('all shops have approachable surface doors in their own districts', () => {
   const world = new World('TF-0248');
@@ -20,6 +24,18 @@ test('all shops have approachable surface doors in their own districts', () => {
   assert.equal(nearbyShop(createPlayer()), null);
   assert.equal(nearbyShop(createPlayer({ x: exchange.doorX - 65 })), null);
   assert.equal(districtAt(-850), 'The Backcountry');
+});
+
+test('construction suppliers charge for real kits and reject unavailable stock', () => {
+  const supplier = shop('rustwater-hardware');
+  const pack = Object.freeze({ ladder: 2 });
+  const order = quoteKits(supplier, 'ladder', 5, 23, pack);
+  assert.equal(order.ok, true);
+  assert.equal(order.credits, 3);
+  assert.equal(order.inventory.ladder, 7);
+  assert.equal(pack.ladder, 2);
+  assert.equal(quoteKits(supply, 'ladder', 1, 23, pack).ok, false);
+  assert.equal(quoteKits(supplier, 'miner', 1, 100, pack).ok, false);
 });
 
 test('exchanges quote raw materials, retain other inventory, and pay exact totals', () => {
