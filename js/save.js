@@ -1,10 +1,10 @@
-import { VEHICLES } from './equipment.js';
+import { LIGHTS, SCANNERS, VEHICLES } from './equipment.js';
 import { validateFactorySnapshot } from './industry.js';
 import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
 
 export const SAVE_VERSION = 4;
-export const GAME_VERSION = '0.6.0';
+export const GAME_VERSION = '0.7.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
@@ -148,20 +148,23 @@ function validateFields(input, legacy) {
   };
 }
 
-function validateEconomy(input) {
-  const { credits, equippedPick, ownedPicks } = input;
-  if (!Array.isArray(ownedPicks) || !ownedPicks.includes('tool') || !ownedPicks.includes(equippedPick)) {
-    invalid('owned picks');
-  }
-  const unique = new Set(ownedPicks);
-  if (unique.size !== ownedPicks.length || [...unique].some(id => typeof id !== 'string' || !own(PICKS, id))) invalid('owned picks');
+function ownedIds(source, registry, field) {
+  if (!Array.isArray(source)) invalid(field);
+  const ids = [...new Set(source)];
+  if (ids.length !== source.length || ids.some(id => typeof id !== 'string' || !own(registry, id))) invalid(field);
+  return ids;
+}
 
+function validateEconomy(input) {
+  const { credits, equippedPick } = input;
+  const ownedPicks = ownedIds(input.ownedPicks, PICKS, 'owned picks');
+  if (!ownedPicks.includes('tool') || !ownedPicks.includes(equippedPick)) invalid('owned picks');
   const core = validateFields(input, false);
   return {
     ...core,
     credits: count(credits, 'credits'),
     equippedPick,
-    ownedPicks: [...ownedPicks],
+    ownedPicks,
     stats: { ...core.stats, sold: count(input.stats.sold, 'sold-sample count') },
   };
 }
@@ -194,6 +197,18 @@ function validateVehicles(source = [], mounted = null) {
   return { vehicles, mounted };
 }
 
+function validateGear(source = { light: 'basic', lights: ['basic'], scanner: null, scanners: [], energy: 100 }) {
+  const gear = record(source, 'exploration gear');
+  const lights = ownedIds(gear.lights, LIGHTS, 'owned lights');
+  const scanners = ownedIds(gear.scanners, SCANNERS, 'owned scanners');
+  if (!lights.includes('basic') || !lights.includes(gear.light)) invalid('equipped light');
+  if (gear.scanner !== null && !scanners.includes(gear.scanner)) invalid('equipped scanner');
+  return {
+    light: gear.light, lights, scanner: gear.scanner, scanners,
+    energy: range(gear.energy, 0, 100, 'drill energy'),
+  };
+}
+
 function validateCurrent(input) {
   const core = validateEconomy(input);
   if (typeof input.kitGranted !== 'boolean') invalid('construction kit status');
@@ -210,6 +225,7 @@ function validateCurrent(input) {
     factory,
     kitGranted: input.kitGranted,
     ...validateVehicles(input.vehicles, input.mounted),
+    gear: validateGear(input.gear),
     stats: {
       ...core.stats,
       placed: count(input.stats.placed, 'construction count'),

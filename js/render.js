@@ -580,12 +580,13 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null) {
   }
 }
 
-function drawPlayer(ctx, player, action, clock) {
+function drawPlayer(ctx, player, action, clock, tool) {
   const x = Math.round(player.x);
   const y = Math.round(player.y + (player.h ?? player.height ?? 30));
   const facing = player.facing < 0 ? -1 : 1;
   const walking = Math.abs(player.vx ?? 0) > 10 && player.grounded;
   const climbing = player.climbing;
+  const drill = Boolean(tool?.energy);
   const step = walking || climbing ? Math.sin(player.walkPhase ?? clock * 18) : 0;
   const bob = walking ? Math.round(Math.abs(step)) : 0;
   ctx.save();
@@ -623,14 +624,18 @@ function drawPlayer(ctx, player, action, clock) {
     const targetX = (action.tx + .5) * TILE;
     const targetY = (action.ty + .5) * TILE;
     const aim = Math.atan2(targetY - y + 20, Math.abs(targetX - x));
-    const swing = .5 + Math.sin(clock * 22) * .5;
+    const swing = drill ? Math.sin(clock * 62) * .035 : (.5 + Math.sin(clock * 22) * .5) * 1.53;
     ctx.save();
     ctx.translate(4, -20);
-    ctx.rotate(aim - 1.53 * swing);
+    ctx.rotate(aim - swing);
     stroke(ctx, [[0, 0], [5, 1], [9, -1]], '#a77151', 4);
     rect(ctx, 7, -3, 4, 4, '#ddb58a');
-    stroke(ctx, [[7, 1], [20, 0]], '#a8784f', 2);
-    stroke(ctx, [[17, -5], [21, 0], [18, 5]], '#bbc3b6', 2);
+    if (drill) {
+      drawHandDrill(ctx, 8, 0, tool.width, clock * 37);
+    } else {
+      stroke(ctx, [[7, 1], [20, 0]], '#a8784f', 2);
+      stroke(ctx, [[17, -5], [21, 0], [18, 5]], '#bbc3b6', 2);
+    }
     ctx.restore();
   } else if (player.building > 0) {
     stroke(ctx, [[3, -20], [9, -17], [12, -20]], '#a77151', 4);
@@ -646,8 +651,12 @@ function drawPlayer(ctx, player, action, clock) {
     const hand = Math.round(step * 2);
     rect(ctx, 4, -21, 4, 9, '#ae7954');
     rect(ctx, 6 + hand, -15, 3, 4, '#d9a681');
-    stroke(ctx, [[6 + hand, -12], [13 + hand, -16]], '#926649', 2);
-    stroke(ctx, [[9 + hand, -20], [13 + hand, -16], [15 + hand, -12]], '#a2aba1', 2);
+    if (drill) {
+      drawHandDrill(ctx, 7 + hand, -15, tool.width, 0);
+    } else {
+      stroke(ctx, [[6 + hand, -12], [13 + hand, -16]], '#926649', 2);
+      stroke(ctx, [[9 + hand, -20], [13 + hand, -16], [15 + hand, -12]], '#a2aba1', 2);
+    }
   }
   ctx.restore();
 }
@@ -664,6 +673,19 @@ function drawCutter(ctx, length, radius, phase) {
     stroke(ctx, [[x, -edge], [Math.min(length, x + 3), edge]], '#c4c9ad');
   }
   rect(ctx, -1, 0, length, 1, 'rgba(217,222,193,.22)');
+}
+
+function drawHandDrill(ctx, x, y, width = 1, phase) {
+  const casing = ['#b4a26b', '#a88d66', '#819f95'][width - 1] ?? '#b4a26b';
+  rect(ctx, x, y - 3, 9, 6, '#2b3433');
+  rect(ctx, x + 1, y - 2, 7, 4, casing);
+  rect(ctx, x + 1, y + 2, 3, 3, '#4e4b40');
+  rect(ctx, x + 2, y - 2, 2, 1, '#d9d5a5');
+  if (width > 1) rect(ctx, x + 4, y - 4, 4, 2, '#757c68');
+  ctx.save();
+  ctx.translate(x + 10, y);
+  drawCutter(ctx, 5 + width, width > 1 ? 3 : 2, phase);
+  ctx.restore();
 }
 
 function drawRig(ctx, rig, model, occupied) {
@@ -771,6 +793,63 @@ function drawTarget(ctx, target, color, fill, w = 1, h = 1) {
     rect(ctx, cx + Math.min(0, dx * 5), cy, 6, 2, color);
     rect(ctx, cx, cy + Math.min(0, dy * 5), 2, 6, color);
   }
+}
+
+function drawSurveySignal(ctx, mark, x, y, radius) {
+  const color = mark.color ?? '#b7d5c7';
+  if (mark.kind === 'void') {
+    ctx.beginPath();
+    ctx.setLineDash([4, 3]);
+    ctx.ellipse(x, y, radius, radius * .67, 0, 0, ROTATION);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (mark.kind === 'crystal' || mark.kind === 'exotic') {
+    stroke(ctx, [[x, y - radius], [x + radius * .7, y], [x, y + radius], [x - radius * .7, y], [x, y - radius]], color, 1.5);
+    if (mark.kind === 'exotic') stroke(ctx, [[x - 3, y], [x, y - 5], [x + 3, y], [x, y + 5], [x - 3, y]], color);
+  } else {
+    const edge = Math.floor(radius * .72);
+    for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const px = x + dx * radius;
+      const py = y + dy * edge;
+      stroke(ctx, [[px, py - dy * 4], [px, py], [px - dx * 5, py]], color, 1.5);
+    }
+    rect(ctx, x - 1, y - 1, 2, 2, color);
+  }
+}
+
+function drawSurvey(ctx, scan, bounds) {
+  if (!(scan?.remaining > 0) || !(scan.radius > 0)) return;
+  const { x, y, radius } = scan;
+  const elapsed = Math.max(0, (scan.maxTime ?? 6) - scan.remaining);
+  const sweep = radius * Math.min(1, .06 + elapsed * 1.8);
+  const fade = clamp(scan.remaining / 1.2, 0, 1);
+  ctx.save();
+  if (sweep > 8) {
+    ctx.globalAlpha = fade * (sweep < radius ? .85 : .3);
+    const glow = ctx.createRadialGradient(x, y, Math.max(0, sweep - 12), x, y, sweep + 6);
+    glow.addColorStop(0, 'rgba(125,215,198,0)');
+    glow.addColorStop(.64, 'rgba(125,215,198,.34)');
+    glow.addColorStop(1, 'rgba(125,215,198,0)');
+    const left = Math.max(bounds.left, x - sweep - 6);
+    const top = Math.max(bounds.top, y - sweep - 6);
+    const right = Math.min(bounds.right, x + sweep + 6);
+    const bottom = Math.min(bounds.bottom, y + sweep + 6);
+    if (right > left && bottom > top) rect(ctx, left, top, right - left, bottom - top, glow);
+  }
+
+  for (const mark of scan.marks ?? []) {
+    const px = mark.tx * TILE;
+    const py = mark.ty * TILE;
+    const certainty = clamp(mark.certainty ?? .5, 0, 1);
+    const size = 10 + Math.round(7 * (1 - certainty));
+    if (px + size < bounds.left || px - size > bounds.right || py + size < bounds.top || py - size > bounds.bottom) continue;
+    if (sweep < radius && Math.hypot(px - x, py - y) > sweep + size) continue;
+    ctx.globalAlpha = fade * (.48 + certainty * .44);
+    drawSurveySignal(ctx, mark, px, py, size);
+  }
+  ctx.restore();
 }
 
 function setCanvasSize(canvas, width, height, ratio) {
@@ -890,7 +969,7 @@ export class Renderer {
     ambient.addColorStop(1, 'rgba(13,17,26,.93)');
     rect(mask, 0, Math.max(0, surface - 9), width, height, ambient);
     const rig = game.rig;
-    const rigLight = VEHICLES[rig?.id]?.light;
+    const rigLight = rig && Math.max(VEHICLES[rig.id]?.light ?? 0, game.lightRadius ?? 0);
     if (rigLight) {
       const down = rig.drillDirection === 'down';
       const x = rig.x + rig.width * (.5 + (down ? .13 : .4) * rig.facing);
@@ -988,7 +1067,7 @@ export class Renderer {
     }
     if (!rider) {
       const action = game.player.mining ? game.mining : null;
-      drawPlayer(ctx, game.player, action, clock);
+      drawPlayer(ctx, game.player, action, clock, game.pick);
     }
     for (const particle of game.particles ?? []) {
       const size = particle.size ?? 3;
@@ -1001,6 +1080,7 @@ export class Renderer {
     this.lighting(game, camera, lights, surfaceY);
     ctx.save();
     ctx.translate(-camera.x, -camera.y);
+    drawSurvey(ctx, game.scan, bounds);
     const preview = game.placedPreview;
     if (preview) {
       this.placement(preview, clock);

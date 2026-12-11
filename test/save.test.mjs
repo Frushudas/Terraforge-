@@ -5,6 +5,8 @@ import { MAT, World } from '../js/world.js';
 
 const LEGACY_KEY = 'terraforge.frontier.v1';
 
+const starterGear = () => ({ light: 'basic', lights: ['basic'], scanner: null, scanners: [], energy: 100 });
+
 function memoryStorage() {
   const data = new Map();
   return {
@@ -47,6 +49,7 @@ function snapshot(seed) {
     kitGranted: true,
     factory: [{ id: 'crate', x: 7, y: -1, dir: 1, buffer: ['copper'], output: [], progress: 0, fuel: 0, drillDepth: 0, lane: 0 }],
     vehicles: [], mounted: null,
+    gear: starterGear(),
     inventory: { ...stageThree.inventory, platform: 3 },
     stats: { ...stageThree.stats, placed: 2, machines: 1 },
   };
@@ -109,6 +112,7 @@ test('stage two upgrade preserves the world and every existing recovery point', 
     credits: 0, ownedPicks: ['tool'], equippedPick: 'tool',
     factory: [], kitGranted: false,
     vehicles: [], mounted: null,
+    gear: starterGear(),
     stats: { ...active.stats, sold: 0, placed: 0, machines: 0 },
   });
   assert.equal(new World(upgraded.world.seed, upgraded.world).get(4, 0), MAT.AIR);
@@ -155,6 +159,7 @@ test('stage three upgrade retains economy progress and existing migration backup
   assert.deepEqual(migrated, {
     ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION,
     factory: [], kitGranted: false, vehicles: [], mounted: null,
+    gear: starterGear(),
     stats: { ...active.stats, placed: 0, machines: 0 },
   });
   assert.deepEqual(await store.backup('migration'), migrated);
@@ -244,7 +249,49 @@ test('earlier schema four saves get an empty garage without changing their progr
   old.gameVersion = '0.5.0';
   delete old.vehicles;
   delete old.mounted;
-  assert.deepEqual(validateSave(old), { ...old, vehicles: [], mounted: null });
+  delete old.gear;
+  assert.deepEqual(validateSave(old), { ...old, vehicles: [], mounted: null, gear: starterGear() });
+});
+
+test('older mounted worlds keep their rig and receive starter exploration gear', () => {
+  const old = snapshot();
+  old.gameVersion = '0.6.0';
+  old.vehicles = [{ id: 'mini', x: 52, y: -23, facing: 1, cargo: { copper: 8 } }];
+  old.mounted = 0;
+  delete old.gear;
+  assert.deepEqual(validateSave(old), { ...old, gear: starterGear() });
+});
+
+test('portable and local saves preserve upgraded light, mounted radar ownership, and drill charge', async () => {
+  const store = openStore();
+  const state = snapshot();
+  state.vehicles = [{ id: 'deep', x: 60, y: -61, facing: 1, cargo: {} }];
+  state.mounted = 0;
+  state.gear = {
+    light: 'industrial', lights: ['basic', 'industrial'],
+    scanner: 'radar', scanners: ['portable', 'radar'], energy: 59.625,
+  };
+  await store.save(state);
+  assert.deepEqual(await store.load(), state);
+  assert.deepEqual(await openStore().import((await store.export()).text), state);
+  assert.deepEqual(validateSave({ ...state, mounted: null }).gear, state.gear);
+});
+
+test('invalid exploration gear leaves the active save unchanged', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const state = snapshot();
+  await store.save(state);
+  const stored = storage.getItem(store.localKey);
+  for (const fields of [
+    { light: 'deep' }, { lights: ['basic', 'basic'] }, { lights: ['improved'] },
+    { lights: ['basic', 'constructor'] }, { scanner: 'radar' }, { scanner: undefined },
+    { scanners: [1] }, { scanners: ['invalid'] }, { scanners: ['portable', 'portable'] },
+    { energy: -1 }, { energy: 100.01 }, { energy: Infinity }, { energy: '100' },
+  ]) {
+    await assert.rejects(store.import({ ...state, gear: { ...state.gear, ...fields } }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
 });
 
 test('a mounted vehicle and its full cargo survive local and portable saves', async () => {

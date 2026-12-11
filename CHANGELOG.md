@@ -1,10 +1,16 @@
 # Terraforge changelog
 
+## 0.7.0 · Stage 7 playtest
+
+- The Survey Station sells four lamp upgrades and five scanners. Pulse the equipped scanner for approximate mineral and cavity signals. Mounted radar requires a compatible deep rig.
+- Highland Forge stocks advanced picks and powered drills. The battery regenerates during play, and heavy cutters excavate a wider face.
+- Chromium verified gear purchases, increased illumination underground, scanner cooldown, and offline restoration of owned gear.
+
 ## 0.6.0 · Stage 6 playtest
 
 - Rig Works in Rustwater offers six drivable mining rigs. Board in the world and cut horizontally or downward with progressive excavation and cargo collection.
 - Park and unload cargo into the pack. Saves preserve each rig and the one currently mounted.
-- Chromium verified the Mini Muncher purchase, excavation in both directions, unloading, and offline restoration of a saved mounted rig and its cargo.
+- Chromium verified the Mini Muncher purchase, desktop and emulated landscape iPad excavation in both directions, unloading, and offline restoration of a saved mounted rig and its cargo.
 
 ## 0.5.0 · Stage 5 playtest
 
@@ -34,7 +40,7 @@
 
 ## Development progress
 
-The build is at the Stage 6 playtest checkpoint. Stage 7 covers lighting, geological scanning, and deep exploration. Geological events and research codes follow in later stages.
+The build is at the Stage 7 playtest checkpoint. Stage 8 covers geological events and reinforcement. Reading-based research and release checks follow in later stages.
 
 ## Known limits
 

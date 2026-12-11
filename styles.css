@@ -184,6 +184,27 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
 .seed-readout { margin-left: auto; text-align: right; }
 .seed-readout strong { color: #acbfb3; }
 
+.field-tools {
+  position: absolute; z-index: 3; top: 17px; right: 17px;
+  display: flex; align-items: center; gap: 7px; pointer-events: none;
+}
+.field-tools .scan-action, .field-battery {
+  display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; height: 34px;
+  padding: 0 7px; color: #c9ede2; background: #192b2ced; border: 1px solid #6d9d90; border-radius: 3px;
+  font: 700 10px/1 var(--mono);
+}
+.field-tools .scan-action { pointer-events: auto; }
+.field-tools .scan-action:disabled { opacity: 1; background: #192525e8; color: #9cb2aa; border-color: #526960; }
+.field-tools .scan-action .glyph, .field-battery .glyph { width: 18px; height: 18px; }
+.scan-action kbd { min-width: 16px; }
+.field-battery { gap: 3px; }
+.field-battery.low { color: #f0bf8b; border-color: #a57960; }
+.field-tools:not([hidden]) ~ .notice { top: 58px; }
+.game-shell[data-controls='mobile'] .field-tools {
+  z-index: 4; top: auto; bottom: 88px; right: calc(19px + clamp(55px, 7.5vw, 65px));
+}
+.game-shell[data-controls='mobile'] .field-tools .scan-action { min-width: 54px; min-height: 46px; gap: 3px; }
+.game-shell[data-controls='mobile'][data-building='true'] .field-tools { bottom: 182px; }
 .touch-controls { display: none; }
 .game-shell[data-controls='mobile'] .touch-controls { position: absolute; bottom: 15px; left: 13px; right: 13px; display: flex; align-items: flex-end; justify-content: space-between; pointer-events: none; z-index: 4; }
 .game-shell[data-controls='mobile'] .context-hint { bottom: 99px; }
@@ -323,6 +344,8 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   .game-shell[data-controls='mobile'] .touch-controls { bottom: 8px; left: 9px; right: 9px; }
   .game-shell[data-controls='mobile'] .context-hint { bottom: 12px; }
   .game-shell[data-controls='mobile'] .shop-hint { bottom: 102px; }
+  .game-shell[data-controls='mobile'] .field-tools { bottom: 71px; right: calc(15px + clamp(55px, 7.5vw, 65px)); }
+  .game-shell[data-controls='mobile'][data-building='true'] .field-tools { bottom: 165px; }
   .game-shell[data-controls='mobile'] .build-hud { bottom: 107px; left: 9px; }
   .touch-directions { grid-template-rows: repeat(2, 43px); }
   .touch-actions button { height: 47px; }
@@ -363,7 +386,7 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   padding: 6px 8px; width: max-content; max-width: min(44%, 235px); color: #eee3c6; background: #152725e8;
   border: 1px solid #aebdae73; border-radius: 2px; pointer-events: none; font-size: 10px;
 }
-.game-shell[data-controls='mobile'] .notice { top: 84px; }
+.game-shell[data-controls='mobile'] .notice, .game-shell[data-controls='mobile'] .field-tools:not([hidden]) ~ .notice { top: 84px; }
 .game-shell[data-controls='mobile'] .top-actions .square-button,
 .game-shell[data-controls='mobile'] .dock-inventory { width: 44px; height: 44px; }
 @media (max-width: 570px) {

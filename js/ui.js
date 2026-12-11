@@ -1,7 +1,7 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const controlsMatch = '(pointer: coarse)';
 const heldKeys = ['left', 'right', 'up', 'down', 'jump', 'mine'];
-const constructionIcons = { brick: 'block', platform: 'catwalk', light: 'lamp', machine: 'machinery', miner: 'machinery' };
+const constructionIcons = { brick: 'block', platform: 'catwalk', light: 'lamp', machine: 'machinery', miner: 'machinery', scanner: 'radar' };
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
 function element(tag, className, value) {
@@ -47,6 +47,7 @@ export class UI {
       'hud-seed', 'pause-icon', 'context-hint', 'hint-key', 'hint-text', 'notice', 'hotbar',
       'touch-trade', 'touch-trade-label', 'touch-mine', 'touch-place', 'touch-place-label', 'touch-place-icon',
       'build-hud', 'build-selection', 'build-instruction', 'build-toggle', 'build-rotate', 'build-remove',
+      'field-tools', 'scan-action', 'scan-key', 'scan-timer', 'drill-energy', 'drill-energy-value',
       'objective-title', 'objective-description', 'objective-progress', 'progress-track', 'progress-fill',
       'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-content', 'dialog-actions',
       'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
@@ -137,11 +138,39 @@ export class UI {
       this.pauseButton.title = `${pauseLabel} (Esc)`;
       els['pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     }
+    this.renderInstruments(state.scanner, state.scanCooldown, state.drillEnergy, paused);
     this.renderBuild(state.buildMode, state.removeMode, state.buildLabel, paused);
     this.renderHint(state.hint, paused ? null : state.nearbyShop);
     if (state.objective) this.renderObjective(state.objective);
     if (state.resources) this.renderResources(state.resources);
     if (state.hotbar) this.renderHotbar(state.hotbar, state.selected);
+  }
+
+  renderInstruments(scanner, scanCooldown, drillEnergy, paused) {
+    const els = this.elements;
+    const ready = Boolean(scanner) && !paused;
+    const hasBattery = Number.isFinite(drillEnergy) && !paused;
+    const seconds = Number.isFinite(scanCooldown) ? Math.max(0, Math.ceil(scanCooldown)) : 0;
+    const button = els['scan-action'];
+    els['field-tools'].hidden = !ready && !hasBattery;
+    button.hidden = !ready;
+    button.disabled = !ready || seconds > 0;
+    els['drill-energy'].hidden = !hasBattery;
+    if (hasBattery) {
+      const charge = Math.max(0, Math.min(100, Math.round(drillEnergy)));
+      els['drill-energy'].classList.toggle('low', charge <= 15);
+      if (els['drill-energy'].getAttribute('aria-valuenow') !== String(charge)) els['drill-energy'].setAttribute('aria-valuenow', charge);
+      text(els['drill-energy-value'], `${charge}%`);
+    }
+    if (!ready) return;
+    const name = typeof scanner === 'string' ? scanner : scanner.name;
+    const label = name ? `Scan with ${name}` : 'Scan';
+    const description = seconds > 0 ? `${label} available in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : label;
+    if (button.getAttribute('aria-label') !== description) button.setAttribute('aria-label', description);
+    if (button.title !== description) button.title = description;
+    els['scan-key'].hidden = this.controlMode === 'mobile' || seconds > 0;
+    els['scan-timer'].hidden = seconds === 0;
+    text(els['scan-timer'], `${seconds}s`);
   }
 
   renderBuild(buildMode, removeMode, buildLabel, paused) {

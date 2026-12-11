@@ -1,5 +1,5 @@
 import { Game, START_SEED } from './game.js';
-import { VEHICLES, cargoCount } from './equipment.js';
+import { LIGHTS, SCANNERS, VEHICLES, cargoCount } from './equipment.js';
 import { BUILD, acceptsMaterial, resourceInfo } from './industry.js';
 import { Renderer } from './render.js';
 import { SaveStore } from './save.js';
@@ -83,6 +83,9 @@ function renderHUD() {
     buildMode: game.buildMode,
     removeMode: game.removeMode,
     buildLabel: BUILD[game.buildKit].name,
+    scanner: SCANNERS[game.gear.scanner]?.name,
+    scanCooldown: game.scanCooldown,
+    drillEnergy: !game.rig && game.pick.energy ? game.gear.energy : undefined,
     nearbyShop: shop ? { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : 'Shop' }
       : rig ? { name: VEHICLES[rig.id].name, actionLabel: game.rig ? 'Exit' : 'Rig' }
         : machine ? { name: BUILD[machine.id].name, actionLabel: 'Use' } : null,
@@ -130,13 +133,30 @@ function pickRow(pick) {
   return {
     name: pick.name,
     description: `${pick.description} Tier ${pick.hardness} · ${pick.speed}× mining speed · ${pick.reach} tiles reach.`,
-    icon: 'pick',
+    icon: pick.energy ? 'drill' : 'pick',
   };
+}
+
+function gearRow(kind, item) {
+  const isLight = kind === 'light';
+  return { name: item.name, icon: isLight ? 'light' : 'radar',
+    description: `${item.description} Range ${isLight ? Math.round(item.radius / 24) : item.radius} tiles.` };
 }
 
 function shopSpec(shop) {
   if (!shop) return { title: 'Shop', body: 'Walk up to the shop door to trade.', actions: [done('Back to world')] };
   const dialog = { title: shop.name, subtitle: `${shop.district} · ${game.credits} Credits`, actions: [done('Back to world')] };
+  if (shop.lamps) {
+    const offerings = [...shop.lamps.map(id => ['light', LIGHTS[id]]), ...shop.scanners.map(id => ['scanner', SCANNERS[id]])];
+    return { ...dialog, body: shopFeedback || undefined, items: offerings.map(([kind, item]) => {
+      const owned = (kind === 'light' ? game.gear.lights : game.gear.scanners).includes(item.id);
+      const equipped = game.gear[kind] === item.id;
+      const value = `${kind}/${item.id}`;
+      return { ...gearRow(kind, item), meta: equipped ? 'Equipped' : owned ? 'Owned' : `${item.cost} Credits`,
+        actions: equipped ? [] : owned ? [button('Equip', 'equip-survey', { value })]
+          : [button(`Buy for ${item.cost}`, 'buy-survey', { value, disabled: game.credits < item.cost })] };
+    }) };
+  }
   if (shop.rigs) {
     return {
       ...dialog, body: shopFeedback || undefined,
@@ -231,9 +251,15 @@ function panelSpec(kind) {
     });
     const kits = game.kits().map(kit => ({ name: kit.name, description: kit.description, icon: kit.kind,
       meta: `×${game.inventory[kit.id]}`, actions: [button('Select', 'select-kit', { value: kit.id })] }));
+    const gear = [...game.gear.lights.map(id => ['light', LIGHTS[id]]), ...game.gear.scanners.map(id => ['scanner', SCANNERS[id]])]
+      .map(([kind, item]) => {
+        const equipped = game.gear[kind] === item.id;
+        return { ...gearRow(kind, item), meta: equipped ? 'Equipped' : 'Owned',
+          actions: equipped ? [] : [button('Equip', 'equip-survey', { value: `${kind}/${item.id}` })] };
+      });
     return {
       title: 'Inventory', subtitle: `${game.sampleCount} samples · ${game.credits} Credits`,
-      items: [...picks, ...kits, ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
+      items: [...picks, ...gear, ...kits, ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
       actions: [...(game.rig && cargoCount(game.rig) ? [button('Unload cargo', 'unload-rig')] : []), done('Back to world')],
     };
   }
@@ -398,6 +424,13 @@ function buildAction(command) {
   dirtyFrame = true;
 }
 
+function scan() {
+  if (panel) return;
+  const result = game.scanTerrain();
+  game.announce(result.ok ? (result.marks.length ? 'Survey signals marked.' : 'No significant returns in range.') : result.reason);
+  renderHUD();
+}
+
 function settleTrade(result, message) {
   shopFeedback = result.ok ? message : result.reason;
   ui.dialog(panelSpec('shop'));
@@ -455,6 +488,7 @@ async function action({ detail: { action: command, value } }) {
   if (command === 'pause-menu') openPanel('pause');
   if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery'].includes(command)) openPanel(command);
   if (command === 'interact') interact();
+  if (command === 'scan') scan();
   if (command === 'board' && panel === 'rig' && game.board(interactingRig)) {
     closePanel();
     void saveField(true);
@@ -481,6 +515,19 @@ async function action({ detail: { action: command, value } }) {
   if (command === 'buy-rig' && panel === 'shop') {
     const result = game.buyRig(value);
     settleTrade(result, result.ok ? `${result.model.name} delivered to the yard east of this shop.` : '');
+  }
+  if (command === 'buy-survey' && panel === 'shop') {
+    const [kind, id] = value.split('/');
+    const result = game.buySurveyGear(kind, id);
+    settleTrade(result, result.ok ? `${result.gear.name} equipped.` : '');
+  }
+  if (command === 'equip-survey' && (panel === 'shop' || panel === 'inventory')) {
+    const [kind, id] = value.split('/');
+    if (game.equipSurveyGear(kind, id)) {
+      ui.dialog(panelSpec(panel));
+      renderHUD();
+      void saveField(true);
+    }
   }
   if (['buy-kit', 'buy-kit-pack'].includes(command) && panel === 'shop') {
     const result = game.buyKits(value, command === 'buy-kit' ? 1 : 5);
@@ -570,6 +617,10 @@ function keyDown(event) {
   }
   if (code === 'KeyE') {
     if (!event.repeat && interact()) event.preventDefault();
+    return;
+  }
+  if (code === 'KeyQ') {
+    if (!event.repeat) scan();
     return;
   }
   if (code === 'KeyB' || code === 'KeyR' || code === 'KeyX') {

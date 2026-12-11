@@ -1,4 +1,5 @@
 import { MATERIALS, TILE } from './world.js';
+import { LIGHTS, SCANNERS, TOOLS } from './equipment.js';
 import { BUILD, RESOURCE_PRODUCTS, resourceInfo } from './industry.js';
 
 export const FIELD_PICK = Object.freeze({
@@ -16,9 +17,15 @@ export const PICKS = Object.freeze({
     id: 'steel_pick', name: 'Steel Pick', description: 'Bites into granite, quartz, and silver-bearing rock.',
     cost: 165, hardness: 3, reach: 5.1, speed: 1.78,
   }),
+  ...Object.fromEntries(['industrial', 'advanced', 'electric', 'heavyDrill', 'geoDrill'].map(id => [id, Object.freeze(TOOLS[id])])),
 });
 
 export const SHOPS = Object.freeze([
+  Object.freeze({
+    id: 'rustwater-survey', name: 'Survey Station', type: 'technology', district: 'Rustwater Outpost',
+    x: -250, y: -90, w: 142, h: 90, doorX: -179,
+    lamps: Object.freeze(Object.keys(LIGHTS).filter(id => id !== 'basic')), scanners: Object.freeze(Object.keys(SCANNERS)),
+  }),
   Object.freeze({
     id: 'rustwater-outfitter', name: 'Rustwater Supply', type: 'outfitter', district: 'Rustwater Outpost',
     x: 195, y: -101, w: 150, h: 101, doorX: 270, picks: Object.freeze(['iron_pick']),
@@ -42,7 +49,8 @@ export const SHOPS = Object.freeze([
   }),
   Object.freeze({
     id: 'highland-outfitter', name: 'Highland Forge', type: 'outfitter', district: 'Highland Junction',
-    x: -1800, y: -118, w: 185, h: 118, doorX: -1708, picks: Object.freeze(['iron_pick', 'steel_pick']),
+    x: -1800, y: -118, w: 185, h: 118, doorX: -1708,
+    picks: Object.freeze(['iron_pick', 'steel_pick', 'industrial', 'advanced', 'electric', 'heavyDrill', 'geoDrill']),
   }),
   Object.freeze({
     id: 'highland-exchange', name: 'Junction Assay', type: 'exchange', district: 'Highland Junction',

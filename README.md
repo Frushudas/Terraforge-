@@ -18,6 +18,7 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Toggle Build mode | B |
 | Place selected construction | Right-click |
 | Rotate construction or toggle removal | R or X |
+| Pulse the equipped mineral scanner | Q |
 | Inventory | Tab |
 | Pause or close a panel | Esc |
 
@@ -46,6 +47,12 @@ Production advances during active play. It pauses while the game is paused, hidd
 ## Stage 6 mining rigs
 
 Visit **Rig Works** in Rustwater to buy a mining rig. The dealer has six models with different cutter strengths, sizes, and cargo capacities. Approach a parked rig, use **Interact**, and select **Enter rig**. Steer while holding Mine to cut through terrain, or hold Down with Mine to excavate a shaft. Use **Interact** to exit when there is room to step out. Choose **Unload cargo** in Inventory or the rig menu to move mined material into your pack.
+
+## Stage 7 deep exploration
+
+Buy brighter lamps and geological scanners at the **Survey Station** in western Rustwater. Use Q or tap **Scan** to pulse the equipped scanner. The markers give approximate locations and fade after the pulse. Each scanner needs time to recharge during play. Mounted radar requires a compatible deep rig.
+
+**Highland Forge** sells advanced picks and powered drills for harder rock. Powered drills draw from a battery that recharges during play, and the heavy cutters can widen an excavation.
 
 ## Save and move a world
 

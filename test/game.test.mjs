@@ -179,3 +179,27 @@ test('a purchased rig excavates, saves its cargo, and transfers it once', () => 
   assert.ok(restored.sampleCount > 0);
   assert.equal(restored.dismount(), true);
 });
+
+test('survey gear widens the headlamp and shows time-limited, approximate returns', () => {
+  const game = new Game({ credits: 5000 });
+  assert.equal(game.scanTerrain().ok, false);
+  const radius = game.lightRadius;
+  game.player.x = -186;
+  assert.equal(game.buySurveyGear('light', 'improved').ok, true);
+  assert.ok(game.lightRadius > radius);
+  assert.equal(game.buySurveyGear('scanner', 'detector').ok, true);
+  game.player.x = 100;
+  const result = game.scanTerrain();
+  assert.equal(result.ok, true);
+  assert.ok(result.marks.length > 0);
+  assert.equal(game.scanTerrain().ok, false);
+  advance(game, 1090);
+  assert.equal(game.scan, null);
+  assert.equal(game.scanCooldown, 0);
+  game.player.x = -186;
+  assert.equal(game.buySurveyGear('scanner', 'radar').ok, true);
+  assert.match(game.scanTerrain().reason, /rated/);
+  const restored = new Game(game.snapshot());
+  assert.equal(restored.gear.light, 'improved');
+  assert.equal(restored.gear.scanner, 'radar');
+});
