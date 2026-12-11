@@ -1,9 +1,10 @@
+import { VEHICLES } from './equipment.js';
 import { validateFactorySnapshot } from './industry.js';
 import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
 
 export const SAVE_VERSION = 4;
-export const GAME_VERSION = '0.5.0';
+export const GAME_VERSION = '0.6.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
@@ -22,6 +23,7 @@ const BACKUPS = {
 const RECORDS = ['active', 'rolling', 'displaced', ...MIGRATION_RECORDS];
 const INSTALLATION_PATH = new URL('../', import.meta.url).pathname;
 const CONTROLS = ['auto', 'pc', 'mobile'];
+const RAW_CARGO = new Set(MATERIALS.flatMap(material => material.resource ? [material.resource] : []));
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
 export class SaveError extends Error {
@@ -164,6 +166,34 @@ function validateEconomy(input) {
   };
 }
 
+function validateVehicles(source = [], mounted = null) {
+  if (!Array.isArray(source)) invalid('mining vehicles');
+  if (mounted !== null && (!Number.isSafeInteger(mounted) || mounted < 0 || mounted >= source.length)) {
+    invalid('mounted vehicle');
+  }
+  const vehicles = Array.from(source, entry => {
+    const { id, x, y, facing, cargo } = record(entry, 'mining vehicle');
+    if (typeof id !== 'string' || !own(VEHICLES, id)) invalid('vehicle model');
+    if (facing !== -1 && facing !== 1) invalid('vehicle direction');
+    const { width, height, cargo: capacity } = VEHICLES[id];
+    const cargoEntries = Object.entries(record(cargo, 'vehicle cargo'));
+    let loaded = 0;
+    for (const [material, amount] of cargoEntries) {
+      if (!RAW_CARGO.has(material)) invalid('vehicle cargo material');
+      loaded += count(amount, 'vehicle cargo count');
+      if (loaded > capacity) invalid('vehicle cargo capacity');
+    }
+    return {
+      id,
+      x: range(x, -WORLD_HALF_WIDTH * TILE, WORLD_HALF_WIDTH * TILE - width, 'vehicle horizontal position'),
+      y: range(y, -Number.MAX_SAFE_INTEGER, WORLD_DEPTH * TILE - height, 'vehicle vertical position'),
+      facing,
+      cargo: Object.fromEntries(cargoEntries),
+    };
+  });
+  return { vehicles, mounted };
+}
+
 function validateCurrent(input) {
   const core = validateEconomy(input);
   if (typeof input.kitGranted !== 'boolean') invalid('construction kit status');
@@ -179,6 +209,7 @@ function validateCurrent(input) {
     ...core,
     factory,
     kitGranted: input.kitGranted,
+    ...validateVehicles(input.vehicles, input.mounted),
     stats: {
       ...core.stats,
       placed: count(input.stats.placed, 'construction count'),

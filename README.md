@@ -14,14 +14,14 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Climb a ladder | W/S or the up and down arrow keys |
 | Sprint and jump | Shift and Space |
 | Aim and mine | Point and hold the left mouse button |
-| Open a nearby shop or machine | E |
+| Interact with a nearby shop, machine, or rig | E |
 | Toggle Build mode | B |
 | Place selected construction | Right-click |
 | Rotate construction or toggle removal | R or X |
 | Inventory | Tab |
 | Pause or close a panel | Esc |
 
-On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront or machine and tap **Interact**. Open **Build** to use the construction controls. Change input modes in Settings. Landscape leaves the most room for the playfield.
+On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront, machine, or rig and tap **Interact**. Open **Build** to use the construction controls. Change input modes in Settings. Landscape leaves the most room for the playfield.
 
 ## Mine and trade
 
@@ -42,6 +42,10 @@ Buy machinery from **Foundry Supply** in Rustwater. Place the core tap over a ve
 Put a coal generator within eight tiles of the powered machines. Approach it and use **Load 1** or **Load stack** to fuel it. Use **Collect** at the crate to take the finished material, then sell it at an ore exchange for more than the raw mineral. If output backs up, empty the crate and check which machine is holding material.
 
 Production advances during active play. It pauses while the game is paused, hidden, or unfocused, and after two minutes without input. Reopening the game resumes saved factory progress.
+
+## Stage 6 mining rigs
+
+Visit **Rig Works** in Rustwater to buy a mining rig. The dealer has six models with different cutter strengths, sizes, and cargo capacities. Approach a parked rig, use **Interact**, and select **Enter rig**. Steer while holding Mine to cut through terrain, or hold Down with Mine to excavate a shaft. Use **Interact** to exit when there is room to step out. Choose **Unload cargo** in Inventory or the rig menu to move mined material into your pack.
 
 ## Save and move a world
 

@@ -46,6 +46,7 @@ function snapshot(seed) {
     ...stageThree, version: SAVE_VERSION, gameVersion: GAME_VERSION, world: world.snapshot(),
     kitGranted: true,
     factory: [{ id: 'crate', x: 7, y: -1, dir: 1, buffer: ['copper'], output: [], progress: 0, fuel: 0, drillDepth: 0, lane: 0 }],
+    vehicles: [], mounted: null,
     inventory: { ...stageThree.inventory, platform: 3 },
     stats: { ...stageThree.stats, placed: 2, machines: 1 },
   };
@@ -107,6 +108,7 @@ test('stage two upgrade preserves the world and every existing recovery point', 
     ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION,
     credits: 0, ownedPicks: ['tool'], equippedPick: 'tool',
     factory: [], kitGranted: false,
+    vehicles: [], mounted: null,
     stats: { ...active.stats, sold: 0, placed: 0, machines: 0 },
   });
   assert.equal(new World(upgraded.world.seed, upgraded.world).get(4, 0), MAT.AIR);
@@ -152,7 +154,8 @@ test('stage three upgrade retains economy progress and existing migration backup
   const migrated = await store.load();
   assert.deepEqual(migrated, {
     ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION,
-    factory: [], kitGranted: false, stats: { ...active.stats, placed: 0, machines: 0 },
+    factory: [], kitGranted: false, vehicles: [], mounted: null,
+    stats: { ...active.stats, placed: 0, machines: 0 },
   });
   assert.deepEqual(await store.backup('migration'), migrated);
   assert.deepEqual(await store.backup('migration-v3'), migrated);
@@ -234,6 +237,48 @@ test('validating factory footprints and stored contents protects the current con
   assert.deepEqual(saved.inventory, current.inventory);
   await assert.rejects(store.import({ ...current, kitGranted: null }), { code: 'invalid-save' });
   await assert.rejects(store.import({ ...current, stats: { ...current.stats, placed: -1 } }), { code: 'invalid-save' });
+});
+
+test('earlier schema four saves get an empty garage without changing their progress', () => {
+  const old = snapshot();
+  old.gameVersion = '0.5.0';
+  delete old.vehicles;
+  delete old.mounted;
+  assert.deepEqual(validateSave(old), { ...old, vehicles: [], mounted: null });
+});
+
+test('a mounted vehicle and its full cargo survive local and portable saves', async () => {
+  const store = openStore();
+  const state = snapshot();
+  state.vehicles = [
+    { id: 'mini', x: 49.75, y: -23, facing: -1, cargo: { dirt: 52, copper: 8 } },
+    { id: 'muncher', x: 311.25, y: -32, facing: 1, cargo: {} },
+  ];
+  state.mounted = 0;
+  await store.save(state);
+  assert.deepEqual(await store.load(), state);
+  assert.deepEqual(await openStore().import((await store.export()).text), state);
+});
+
+test('invalid vehicle and cargo imports leave the current save unchanged', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const state = snapshot();
+  await store.save(state);
+  const stored = storage.getItem(store.localKey);
+  const machine = { id: 'mini', x: 52, y: -23, facing: 1, cargo: { copper: 8 } };
+  for (const fields of [
+    { vehicles: null }, { vehicles: [{ ...machine, id: 'constructor' }] },
+    { vehicles: [{ ...machine, x: Infinity }] }, { vehicles: [{ ...machine, x: 4096 * 24 }] },
+    { vehicles: [{ ...machine, y: 1200 * 24 }] }, { vehicles: [{ ...machine, facing: 0 }] },
+    { vehicles: [{ ...machine, cargo: { copper: 8, dirt: 53 } }] },
+    { vehicles: [{ ...machine, cargo: { copper: -1 } }] },
+    { vehicles: [{ ...machine, cargo: { copper_ingot: 1 } }] },
+    { vehicles: [machine], mounted: 1 }, { vehicles: [machine], mounted: '0' }, { mounted: 0 },
+  ]) {
+    await assert.rejects(store.import({ ...state, ...fields }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
 });
 
 test('queued save commits and a failed write preserve active and rolling backups', async () => {

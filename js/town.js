@@ -36,6 +36,11 @@ export const SHOPS = Object.freeze([
     x: 840, y: -110, w: 178, h: 110, doorX: 929, kits: Object.freeze(['miner', 'belt', 'crusher', 'furnace', 'crate', 'generator']),
   }),
   Object.freeze({
+    id: 'rustwater-rigs', name: 'Rig Works', type: 'vehicle', district: 'Rustwater Outpost',
+    x: 1070, y: -108, w: 166, h: 108, doorX: 1153,
+    rigs: Object.freeze(['mini', 'muncher', 'heavy', 'industrial', 'deep', 'earthbreaker']),
+  }),
+  Object.freeze({
     id: 'highland-outfitter', name: 'Highland Forge', type: 'outfitter', district: 'Highland Junction',
     x: -1800, y: -118, w: 185, h: 118, doorX: -1708, picks: Object.freeze(['iron_pick', 'steel_pick']),
   }),

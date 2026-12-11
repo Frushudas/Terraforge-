@@ -159,3 +159,23 @@ test('processing progresses only with active updates and processed output sells 
   saved.player.x = 464;
   assert.ok(saved.sellSamples().earned > 28);
 });
+
+test('a purchased rig excavates, saves its cargo, and transfers it once', () => {
+  const game = new Game({ credits: 200 });
+  assert.equal(game.buyRig('mini').ok, false);
+  game.player.x = 1146;
+  assert.equal(game.buyRig('mini').ok, true);
+  assert.equal(game.credits, 20);
+  const [rig] = game.vehicles;
+  game.player.x = rig.x;
+  assert.equal(game.board(rig), true);
+  advance(game, 170, { ...idle, y: 1, mine: true });
+  assert.ok(rig.y > 0);
+  const restored = new Game(game.snapshot());
+  assert.equal(restored.rig.id, 'mini');
+  assert.ok(Object.values(restored.rig.cargo).some(value => value > 0));
+  assert.equal(restored.unloadRig(restored.rig), true);
+  assert.equal(restored.unloadRig(restored.rig), false);
+  assert.ok(restored.sampleCount > 0);
+  assert.equal(restored.dismount(), true);
+});

@@ -1,5 +1,8 @@
 import { TILE, MAT, MATERIALS } from './world.js';
 import { BUILD, resourceInfo } from './industry.js';
+import { VEHICLES } from './equipment.js';
+
+const ROTATION = Math.PI * 2;
 
 const SHOP_COLORS = {
   rustwater: {
@@ -291,6 +294,25 @@ function drawShopDoor(ctx, center, bottom, wide, nearby, trim) {
   rect(ctx, center - 17, lanternY - 15, 34, 34, glow);
 }
 
+function drawGarageDoor(ctx, center, bottom, nearby, trim) {
+  const left = center - 38;
+  const top = bottom - 51;
+  rect(ctx, left - 4, top - 4, 84, 55, '#3c3a31');
+  rect(ctx, left, top, 76, 51, '#343e3b');
+  for (let dy = 0; dy < 46; dy += 7) {
+    rect(ctx, left + 2, top + dy + 1, 72, 5, '#46504a');
+    rect(ctx, left + 2, top + dy + 1, 72, 1, '#66685a');
+  }
+  rect(ctx, center - 4, top + 32, 8, 2, '#c6a579');
+  rect(ctx, center - 6, top - 6, 12, 4, '#433f35');
+  rect(ctx, center - 4, top - 5, 8, 2, nearby ? '#ffe4a8' : '#bd935b');
+  for (let dy = 8; dy < 25; dy += 4) {
+    rect(ctx, left - 3, bottom - dy, 3, 2, trim);
+    rect(ctx, left + 76, bottom - dy, 3, 2, trim);
+  }
+  rect(ctx, left - 6, bottom - 3, 88, 2, nearby ? trim : '#908066');
+}
+
 function drawOreBays(ctx, x, w, center, bottom) {
   const bayWidth = Math.min(37, Math.floor(w * .24));
   for (const [left, mineral] of [[center - bayWidth - 26, '#c88c61'], [center + 26, '#b7c8b7']]) {
@@ -331,6 +353,7 @@ function drawShopRoof(ctx, x, y, w, exchange, highland, palette) {
 function drawShop(ctx, shop, nearby) {
   const { x, y, w, h, type, doorX } = shop;
   const exchange = type === 'exchange';
+  const garage = type === 'vehicle';
   const highland = shop.district === 'Highland Junction';
   const palette = (highland ? SHOP_COLORS.highland[type] : null) ?? SHOP_COLORS.rustwater[type];
   const { wall, shadow, trim } = palette;
@@ -355,6 +378,9 @@ function drawShop(ctx, shop, nearby) {
 
   if (exchange) {
     drawOreBays(ctx, x, w, doorX, bottom);
+  } else if (garage) {
+    windowBay(ctx, x + 12, bottom - 44, 16, 20);
+    windowBay(ctx, x + w - 28, bottom - 44, 16, 20);
   } else {
     const windowHeight = highland ? 28 : 19;
     windowBay(ctx, x + 18, bottom - 19 - windowHeight, highland ? 26 : 21, windowHeight);
@@ -362,8 +388,9 @@ function drawShop(ctx, shop, nearby) {
     rect(ctx, x + 12, bottom - 14, 29, 3, '#4d493d');
     rect(ctx, x + w - 42, bottom - 14, 27, 3, '#4d493d');
   }
-  drawShopDoor(ctx, doorX, bottom, exchange, nearby, trim);
-  drawShopRoof(ctx, x, y, w, exchange, highland, palette);
+  if (garage) drawGarageDoor(ctx, doorX, bottom, nearby, trim);
+  else drawShopDoor(ctx, doorX, bottom, exchange, nearby, trim);
+  drawShopRoof(ctx, x, y, w, exchange || garage, highland, palette);
 
   const signWidth = Math.min(w - 24, shop.name.length * 6 + 22);
   const signX = Math.floor(x + (w - signWidth) / 2);
@@ -625,6 +652,96 @@ function drawPlayer(ctx, player, action, clock) {
   ctx.restore();
 }
 
+function drawCutter(ctx, length, radius, phase) {
+  const shoulder = Math.floor(length * .44);
+  polygon(ctx, [[-4, -radius], [shoulder, -radius], [length + 2, 0], [shoulder, radius], [-4, radius]], '#282f2f');
+  polygon(ctx, [[-2, 1 - radius], [shoulder, 1 - radius], [length, 0], [shoulder, radius - 1], [-2, radius - 1]], '#747f78');
+  rect(ctx, -4, 1 - radius, 3, radius * 2 - 2, '#c29164');
+  const offset = (phase / ROTATION * 5 + 5) % 5;
+  const start = -2 + offset;
+  for (let x = start; x < length - 1; x += 5) {
+    const edge = Math.min(radius - 1, (length - x) * .52);
+    stroke(ctx, [[x, -edge], [Math.min(length, x + 3), edge]], '#c4c9ad');
+  }
+  rect(ctx, -1, 0, length, 1, 'rgba(217,222,193,.22)');
+}
+
+function drawRig(ctx, rig, model, occupied) {
+  const x = Math.round(rig.x);
+  const y = Math.round(rig.y);
+  const { width: w, height: h } = rig;
+  const facing = rig.facing < 0 ? -1 : 1;
+  const trackHeight = Math.max(7, Math.floor(h * .29));
+  const trackTop = h - trackHeight;
+  const wheel = Math.max(3, Math.floor(trackHeight * .42));
+  const treadOffset = ((rig.trackPhase ?? 0) / ROTATION * 5 + 5) % 5;
+  const longFrame = w >= 62;
+  const armored = w >= 84;
+  const cabX = Math.floor(w * (longFrame ? .32 : .24));
+  const cabW = Math.floor(w * (armored ? .35 : .33));
+  const cabH = Math.floor(h * (longFrame ? .48 : .45));
+  ctx.save();
+  ctx.translate(x + (facing < 0 ? w : 0), y);
+  ctx.scale(facing, 1);
+
+  if (rig.grounded) rect(ctx, -2, h - 1, w + 4, 2, 'rgba(23,29,25,.48)');
+  polygon(ctx, [[1, trackTop + 1], [4, trackTop - 2], [w - 5, trackTop - 2], [w - 1, trackTop + 1], [w - 1, h - 3], [w - 4, h], [4, h], [1, h - 3]], '#252c2a');
+  rect(ctx, 4, trackTop + 1, w - 8, trackHeight - 3, '#4d5350');
+  for (let px = 5; px < w - wheel - 4; px += wheel + 3) {
+    rect(ctx, px, trackTop + 2, wheel, trackHeight - 4, '#69726a');
+    rect(ctx, px + 1, trackTop + 3, Math.max(1, wheel - 2), 2, '#333e3c');
+  }
+  for (let px = 5; px < w - 4; px += 5) {
+    rect(ctx, px + Math.round(treadOffset) - 2, trackTop - 1, 2, 2, '#838270');
+    rect(ctx, px - Math.round(treadOffset) + 2, h - 2, 2, 2, '#777a6b');
+  }
+
+  const hood = Math.floor(h * .51);
+  polygon(ctx, [[3, trackTop], [3, hood], [Math.floor(w * .24), Math.floor(h * .31)], [Math.floor(w * .68), Math.floor(h * .32)], [w - 4, hood], [w - 2, trackTop]], '#353b35');
+  polygon(ctx, [[5, trackTop - 2], [5, hood + 1], [Math.floor(w * .25), Math.floor(h * .36)], [Math.floor(w * .68), Math.floor(h * .36)], [w - 6, hood + 1], [w - 5, trackTop - 2]], model.color);
+  rect(ctx, 6, hood + 1, Math.max(6, Math.floor(w * .19)), 1, '#e8c68a');
+  rect(ctx, 5, trackTop - 3, w - 10, 2, '#777358');
+  for (let s = 0; s < (longFrame ? 4 : 2); s++) rect(ctx, 7 + s * 3, hood + 3, 1, Math.max(2, Math.floor(h * .08)), '#4f5045');
+
+  const hopperY = Math.floor(h * .29);
+  const hopperW = Math.max(6, cabX - 7);
+  rect(ctx, 4, hopperY, hopperW, Math.floor(h * .22), '#46504a');
+  const held = Object.keys(rig.cargo ?? {}).find(key => rig.cargo[key] > 0);
+  if (held) {
+    const ore = resourceInfo(held);
+    polygon(ctx, [[5, hopperY], [8, hopperY - 3], [4 + hopperW - 2, hopperY - 2], [4 + hopperW, hopperY]], ore?.accent ?? ore?.color ?? '#d6ad70');
+  }
+  rect(ctx, 4, hopperY, hopperW, 2, '#b8a480');
+
+  rect(ctx, cabX - 1, 1, cabW + 2, cabH, '#3c4948');
+  rect(ctx, cabX + 1, 2, cabW - 2, cabH - 2, '#5e7d79');
+  rect(ctx, cabX + 2, 3, cabW - 4, 1, '#a3b2a1');
+  if (occupied) {
+    const driverX = cabX + cabW - (armored ? 11 : 7);
+    const driverY = Math.max(3, Math.floor(cabH * .38));
+    rect(ctx, driverX, driverY, 5, 2, '#e2af6c');
+    rect(ctx, driverX + 1, driverY + 2, 4, 3, '#cc9a71');
+    if (cabH > 11) rect(ctx, driverX - 1, driverY + 5, 6, 3, '#a67152');
+  }
+  if (longFrame) rect(ctx, cabX + Math.floor(cabW * .34), 2, 2, cabH - 2, '#414f4b');
+  rect(ctx, cabX - 2, 0, cabW + 4, 2, armored ? '#788c89' : '#9d8b63');
+  if (armored) {
+    const braceX = Math.floor(w * .69);
+    stroke(ctx, [[braceX - 1, hood + 1], [braceX + 6, trackTop - 3], [w - 8, trackTop - 3]], '#465756', 3);
+    rect(ctx, cabX - 8, 2, 3, Math.floor(h * .29), '#586664');
+    rect(ctx, cabX - 9, 1, 5, 3, '#414e4d');
+  }
+  rect(ctx, w - 8, hood + 1, 4, 3, occupied ? '#fee2a4' : '#b5a47a');
+
+  const faceDown = rig.drillDirection === 'down';
+  ctx.save();
+  ctx.translate(faceDown ? Math.floor(w * .66) : w - 3, faceDown ? h - 1 : Math.floor(h * .6));
+  if (faceDown) ctx.rotate(Math.PI / 2);
+  drawCutter(ctx, Math.max(8, Math.floor(w * .21)), Math.max(4, Math.floor(h * .17)), rig.drillPhase ?? 0);
+  ctx.restore();
+  ctx.restore();
+}
+
 function drawCracks(ctx, target) {
   const progress = target?.progress ?? 0;
   if (progress <= 0) return;
@@ -772,11 +889,20 @@ export class Renderer {
     ambient.addColorStop(.75, 'rgba(15,21,31,.74)');
     ambient.addColorStop(1, 'rgba(13,17,26,.93)');
     rect(mask, 0, Math.max(0, surface - 9), width, height, ambient);
-    const actor = game.player;
-    const x = actor.x + (actor.w ?? actor.width ?? 18) / 2;
-    const y = actor.y + (actor.h ?? actor.height ?? 30) * .28;
-    const lightRadius = game.lightRadius ?? actor.lightRadius ?? 112;
-    lights.push({ x, y, radius: lightRadius, power: .96, warm: true });
+    const rig = game.rig;
+    const rigLight = VEHICLES[rig?.id]?.light;
+    if (rigLight) {
+      const down = rig.drillDirection === 'down';
+      const x = rig.x + rig.width * (.5 + (down ? .13 : .4) * rig.facing);
+      const y = rig.y + rig.height * (down ? .93 : .51);
+      lights.push({ x, y, radius: rigLight, power: .98, warm: true });
+    } else {
+      const actor = game.player;
+      const x = actor.x + (actor.w ?? actor.width ?? 18) / 2;
+      const y = actor.y + (actor.h ?? actor.height ?? 30) * .28;
+      const lightRadius = game.lightRadius ?? actor.lightRadius ?? 112;
+      lights.push({ x, y, radius: lightRadius, power: .96, warm: true });
+    }
     mask.globalCompositeOperation = 'destination-out';
     for (const light of lights) {
       const sx = light.x - camera.x;
@@ -816,9 +942,11 @@ export class Renderer {
     const ctx = this.ctx;
     const { width, height, ratio } = this;
     const camera = game.camera;
+    const rider = game.rig;
+    const actor = rider ?? game.player;
     const clock = game.tick ?? game.time ?? performance.now() / 1000;
     const bounds = { left: camera.x, right: camera.x + width, top: camera.y, bottom: camera.y + height };
-    const surfaceY = game.world.surfaceY(Math.floor(game.player.x / TILE)) * TILE;
+    const surfaceY = game.world.surfaceY(Math.floor((actor.x + actor.width / 2) / TILE)) * TILE;
     const lights = [];
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.imageSmoothingEnabled = false;
@@ -851,8 +979,17 @@ export class Renderer {
       drawFactoryObject(ctx, object, build, clock, lights);
     }
     drawCracks(ctx, game.mining);
-    const action = game.player.mining ? game.mining : null;
-    drawPlayer(ctx, game.player, action, clock);
+    for (const rig of game.vehicles ?? []) {
+      const model = VEHICLES[rig.id];
+      if (!model || rig.x > bounds.right + TILE || rig.x + rig.width < bounds.left - TILE
+        || rig.y > bounds.bottom + TILE || rig.y + rig.height < bounds.top - TILE) continue;
+      for (const work of rig.work ?? []) drawCracks(ctx, work);
+      drawRig(ctx, rig, model, rig === rider);
+    }
+    if (!rider) {
+      const action = game.player.mining ? game.mining : null;
+      drawPlayer(ctx, game.player, action, clock);
+    }
     for (const particle of game.particles ?? []) {
       const size = particle.size ?? 3;
       ctx.globalAlpha = clamp(particle.alpha ?? (particle.life ?? 1) / (particle.maxLife ?? .5), 0, 1);
@@ -867,7 +1004,7 @@ export class Renderer {
     const preview = game.placedPreview;
     if (preview) {
       this.placement(preview, clock);
-    } else if (game.target && !game.buildMode && game.world.get(game.target.tx, game.target.ty) !== MAT.AIR) {
+    } else if (!rider && game.target && !game.buildMode && game.world.get(game.target.tx, game.target.ty) !== MAT.AIR) {
       const active = game.target.valid !== false;
       drawTarget(ctx, game.target, active ? '#e4be85' : '#8a8076', active ? 'rgba(224,182,124,.082)' : undefined);
     }

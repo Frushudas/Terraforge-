@@ -1,5 +1,11 @@
 # Terraforge changelog
 
+## 0.6.0 · Stage 6 playtest
+
+- Rig Works in Rustwater offers six drivable mining rigs. Board in the world and cut horizontally or downward with progressive excavation and cargo collection.
+- Park and unload cargo into the pack. Saves preserve each rig and the one currently mounted.
+- Chromium verified the Mini Muncher purchase, excavation in both directions, unloading, and offline restoration of a saved mounted rig and its cargo.
+
 ## 0.5.0 · Stage 5 playtest
 
 - Foundry Supply sells taps, conveyors, crushers, furnaces, crates, and coal generators. Connect them to extract finite mineral deposits and turn raw material into more valuable products.
@@ -28,8 +34,8 @@
 
 ## Development progress
 
-The build is at the Stage 5 playtest checkpoint. Stage 6 covers mining vehicles. Advanced exploration, geological events, and research codes follow in later stages.
+The build is at the Stage 6 playtest checkpoint. Stage 7 covers lighting, geological scanning, and deep exploration. Geological events and research codes follow in later stages.
 
 ## Known limits
 
-The steel pick sets the current excavation limit. Physical iPad and Safari Home Screen verification is pending.
+Physical iPad and Safari Home Screen verification is pending.

@@ -1,4 +1,4 @@
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = `terraforge:${SCOPE}:`;
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -20,6 +20,7 @@ const ASSET_URLS = new Set([
   'js/save.js',
   'js/town.js',
   'js/industry.js',
+  'js/equipment.js',
 ].map(path => new URL(path, SCOPE).href));
 
 self.addEventListener('install', event => {

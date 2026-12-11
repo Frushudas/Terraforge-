@@ -1,4 +1,5 @@
 import { Game, START_SEED } from './game.js';
+import { VEHICLES, cargoCount } from './equipment.js';
 import { BUILD, acceptsMaterial, resourceInfo } from './industry.js';
 import { Renderer } from './render.js';
 import { SaveStore } from './save.js';
@@ -38,6 +39,7 @@ let dirtyFrame = true;
 let changingWorld = false;
 let shopFeedback = '';
 let interactingMachine = null;
+let interactingRig = null;
 let lastActivity = performance.now();
 let idlePaused = false;
 
@@ -63,7 +65,8 @@ function useGame(next) {
 function renderHUD() {
   const nearbyLadder = Math.abs(game.player.x + game.player.width / 2 - 60) < 33 && game.depth < 11;
   const shop = game.nearbyShop;
-  const machine = shop ? null : game.nearbyMachine;
+  const rig = game.nearbyRig;
+  const machine = shop || rig ? null : game.nearbyMachine;
   const slots = equippedSlots();
   ui.render({
     depth: game.depth,
@@ -72,7 +75,7 @@ function renderHUD() {
     seed: game.world.seed,
     location: game.location,
     area: game.area,
-    tool: game.pick.name,
+    tool: game.rig ? VEHICLES[game.rig.id].name : game.pick.name,
     objective: game.objective(),
     resources: game.resources(),
     hotbar: slots,
@@ -81,7 +84,8 @@ function renderHUD() {
     removeMode: game.removeMode,
     buildLabel: BUILD[game.buildKit].name,
     nearbyShop: shop ? { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : 'Shop' }
-      : machine ? { name: BUILD[machine.id].name, actionLabel: 'Use' } : null,
+      : rig ? { name: VEHICLES[rig.id].name, actionLabel: game.rig ? 'Exit' : 'Rig' }
+        : machine ? { name: BUILD[machine.id].name, actionLabel: 'Use' } : null,
     controls: game.settings.controls,
     status: saveState,
     paused: Boolean(panel),
@@ -133,6 +137,18 @@ function pickRow(pick) {
 function shopSpec(shop) {
   if (!shop) return { title: 'Shop', body: 'Walk up to the shop door to trade.', actions: [done('Back to world')] };
   const dialog = { title: shop.name, subtitle: `${shop.district} · ${game.credits} Credits`, actions: [done('Back to world')] };
+  if (shop.rigs) {
+    return {
+      ...dialog, body: shopFeedback || undefined,
+      items: shop.rigs.map(id => {
+        const model = VEHICLES[id];
+        const owned = game.vehicles.some(rig => rig.id === id);
+        return { name: model.name, icon: 'machinery', meta: owned ? 'Owned' : `${model.cost} Credits`,
+          description: `${model.description} Tier ${model.hardness} · ${model.cargo} cargo slots.`,
+          actions: owned ? [] : [button(`Buy for ${model.cost}`, 'buy-rig', { value: id, disabled: game.credits < model.cost, primary: true })] };
+      }),
+    };
+  }
   if (shop.kits) {
     return {
       ...dialog,
@@ -198,6 +214,14 @@ function machineSpec(machine) {
 function panelSpec(kind) {
   if (kind === 'shop') return shopSpec(game.nearbyShop);
   if (kind === 'machine' && interactingMachine) return machineSpec(interactingMachine);
+  if (kind === 'rig' && interactingRig) {
+    const rig = interactingRig;
+    const model = VEHICLES[rig.id];
+    const actions = [button('Enter rig', 'board', { primary: true }), done('Back to world')];
+    if (cargoCount(rig)) actions.unshift(button('Unload cargo', 'unload-rig'));
+    return { title: model.name, subtitle: `${cargoCount(rig)} / ${model.cargo} cargo`,
+      body: ['Hold Mine while steering to cut forward. Hold Down and Mine to descend.', shopFeedback], actions };
+  }
   if (kind === 'inventory') {
     const resources = game.resources().sort((a, b) => b.count - a.count);
     const picks = game.ownedPicks.map(id => {
@@ -210,7 +234,7 @@ function panelSpec(kind) {
     return {
       title: 'Inventory', subtitle: `${game.sampleCount} samples · ${game.credits} Credits`,
       items: [...picks, ...kits, ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
-      actions: [done('Back to world')],
+      actions: [...(game.rig && cargoCount(game.rig) ? [button('Unload cargo', 'unload-rig')] : []), done('Back to world')],
     };
   }
   if (kind === 'settings') {
@@ -279,6 +303,7 @@ function closePanel() {
   panel = null;
   shopFeedback = '';
   interactingMachine = null;
+  interactingRig = null;
   idlePaused = false;
   lastActivity = performance.now();
   clearInput();
@@ -298,7 +323,21 @@ function interactAtShop() {
 
 function interact() {
   if (panel) return false;
+  if (game.rig) {
+    if (game.dismount()) {
+      clearInput();
+      renderHUD();
+      void saveField(true);
+    }
+    return true;
+  }
   if (interactAtShop()) return true;
+  if (game.nearbyRig) {
+    interactingRig = game.nearbyRig;
+    shopFeedback = '';
+    openPanel('rig');
+    return true;
+  }
   const machine = game.nearbyMachine;
   if (!machine) return false;
   interactingMachine = machine;
@@ -340,7 +379,7 @@ function pickSlot(index) {
 }
 
 function buildAction(command) {
-  if (panel) return;
+  if (panel || game.rig) return;
   if (command === 'build') {
     game.buildMode = !game.buildMode;
     game.removeMode = false;
@@ -416,6 +455,16 @@ async function action({ detail: { action: command, value } }) {
   if (command === 'pause-menu') openPanel('pause');
   if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery'].includes(command)) openPanel(command);
   if (command === 'interact') interact();
+  if (command === 'board' && panel === 'rig' && game.board(interactingRig)) {
+    closePanel();
+    void saveField(true);
+  }
+  if (command === 'unload-rig' && (panel === 'rig' || panel === 'inventory') && game.unloadRig(game.rig ?? interactingRig)) {
+    shopFeedback = 'Cargo moved to your pack.';
+    ui.dialog(panelSpec(panel));
+    renderHUD();
+    void saveField(true);
+  }
   if (['collect', 'load-one', 'load-stack'].includes(command)) machineAction(command, value);
   if (command === 'hotbar' && !panel) {
     pickSlot(Number(value));
@@ -428,6 +477,10 @@ async function action({ detail: { action: command, value } }) {
   if (command === 'buy-pick' && panel === 'shop') {
     const result = game.buyPick(value);
     settleTrade(result, result.ok ? `${result.item.name} equipped.` : '');
+  }
+  if (command === 'buy-rig' && panel === 'shop') {
+    const result = game.buyRig(value);
+    settleTrade(result, result.ok ? `${result.model.name} delivered to the yard east of this shop.` : '');
   }
   if (['buy-kit', 'buy-kit-pack'].includes(command) && panel === 'shop') {
     const result = game.buyKits(value, command === 'buy-kit' ? 1 : 5);

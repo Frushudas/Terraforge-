@@ -18,6 +18,8 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | `equippedPick` | Identifier of the currently equipped pickaxe |
 | `factory` | Placed machines, orientations, buffered materials, process progress, and remaining fuel |
 | `kitGranted` | Whether the world has received its one-time construction starter kit |
+| `vehicles` | Optional list of purchased rigs with model identifiers, positions, facing, and cargo |
+| `mounted` | Optional index into `vehicles`, or `null` when the player is on foot |
 | `settings` | Control mode, audio toggle, and volume |
 | `rescueWait` | Remaining recovery cooldown in active-game seconds |
 
@@ -31,6 +33,6 @@ The game stores saves in IndexedDB and falls back to local storage when IndexedD
 
 ## Migrations
 
-The loader supports schema 1, 2, and 3 saves. It validates the saved fields, keeps the original as a migration backup, and applies defaults for newer fields. Saves from before Stage 3 begin with zero Credits, zero samples sold, and the Field Pick owned and equipped. Saves from before Stage 4 begin with no placed machines or construction totals and receive the one-time kit. If validation fails, the loader preserves the old data and opens the recovery menu. A save from an unsupported newer schema remains available for a compatible build.
+The loader supports schema 1, 2, and 3 saves. It validates the saved fields, keeps the original as a migration backup, and applies defaults for newer fields. Saves from before Stage 3 begin with zero Credits, zero samples sold, and the Field Pick owned and equipped. Saves from before Stage 4 begin with no placed machines or construction totals and receive the one-time kit. Saves written before Stage 6 begin with an empty rig list and the player on foot. If validation fails, the loader preserves the old data and opens the recovery menu. A save from an unsupported newer schema remains available for a compatible build.
 
 When adding another version, keep the old validator, migrate a copy, and test that the new validator accepts the result. Add a fixture for each older supported schema and for a migration failure. Keep the generation version tied to the algorithm that created the original world so the same seed continues to reproduce untouched terrain.

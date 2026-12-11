@@ -5,6 +5,7 @@ export class FieldAudio {
     this.volume = volume;
     this.context = null;
     this.lastHit = -1;
+    this.lastMotor = -1;
   }
 
   unlock() {
@@ -70,6 +71,14 @@ export class FieldAudio {
 
   step() {
     this.noiseBurst(290 + Math.random() * 95, 0.085, 0.043);
+  }
+
+  motor(drilling) {
+    const now = this.context?.currentTime ?? 0;
+    if (now - this.lastMotor < 0.24) return;
+    this.lastMotor = now;
+    this.tone(drilling ? 76 : 58, 52, 0.2, drilling ? 0.058 : 0.03, 'sawtooth');
+    if (drilling) this.noiseBurst(430, 0.12, 0.048);
   }
 
   confirm() {

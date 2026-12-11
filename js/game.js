@@ -1,5 +1,6 @@
 import { AIR, MAT, MATERIALS, TILE, World } from './world.js';
 import { FieldAudio } from './audio.js';
+import { VEHICLES, cargoCount, createVehicle, stepVehicle } from './equipment.js';
 import { BUILD, Factory, resourceInfo } from './industry.js';
 import { bodyIsBlocked, clearLine, createPlayer, stepPlayer } from './player.js';
 import { GAME_VERSION, SAVE_VERSION, WORLD_GENERATION_VERSION } from './save.js';
@@ -31,6 +32,10 @@ export class Game {
     }
     this.factory = new Factory(saved.factory);
     this.factoryElapsed = 0;
+    this.vehicles = (saved.vehicles ?? []).filter(vehicle => VEHICLES[vehicle.id]).map(vehicle => ({
+      ...createVehicle(vehicle.id, vehicle.x, vehicle.y), facing: vehicle.facing, cargo: { ...vehicle.cargo },
+    }));
+    this.mounted = this.vehicles[saved.mounted] ? saved.mounted : null;
     this.buildMode = false;
     this.removeMode = false;
     this.buildKit = 'ladder';
@@ -54,7 +59,8 @@ export class Game {
     this.lastNoticeAt = -100;
     this.noticeText = '';
     this.footstepAt = 0;
-    if (bodyIsBlocked(this.world, this.player)) this.resetPosition();
+    if (this.rig && !bodyIsBlocked(this.world, this.rig)) this.syncRider();
+    else if (this.rig || bodyIsBlocked(this.world, this.player)) this.resetPosition();
   }
 
   get depth() {
@@ -66,9 +72,29 @@ export class Game {
     return districtAt(this.player.x);
   }
 
-  get nearbyShop() { return nearbyShop(this.player); }
+  get nearbyShop() { return this.rig ? null : nearbyShop(this.player); }
+
+  get rig() { return this.vehicles[this.mounted] ?? null; }
+
+  get nearbyRig() {
+    if (this.rig) return this.rig;
+    let best = null;
+    let distance = 67;
+    for (const rig of this.vehicles) {
+      const gap = Math.hypot(rig.x + rig.width / 2 - this.player.x - this.player.width / 2,
+        rig.y + rig.height / 2 - this.player.y - this.player.height / 2);
+      if (gap >= distance) continue;
+      const tx = tileAt(rig.x + rig.width / 2);
+      const ty = tileAt(rig.y + rig.height / 2);
+      if (!this.canReach(tx, ty)) continue;
+      distance = gap;
+      best = rig;
+    }
+    return best;
+  }
 
   get nearbyMachine() {
+    if (this.rig) return null;
     const tx = tileAt(this.player.x + this.player.width / 2);
     const ty = tileAt(this.player.y + this.player.height / 2);
     if (this.target) {
@@ -124,6 +150,8 @@ export class Game {
       equippedPick: this.equippedPick,
       kitGranted: true,
       factory: this.factory.snapshot(),
+      vehicles: this.vehicles.map(({ id, x, y, facing, cargo }) => ({ id, x, y, facing, cargo: { ...cargo } })),
+      mounted: this.mounted,
       stats: { ...this.stats },
       settings: { ...this.settings },
       rescueWait: Math.ceil(this.rescueWait),
@@ -173,8 +201,95 @@ export class Game {
     return result;
   }
 
+  buyRig(id) {
+    const shop = this.nearbyShop;
+    if (!shop?.rigs?.includes(id) || this.rig) return { ok: false, reason: 'Visit Rig Works to order this vehicle.' };
+    const model = VEHICLES[id];
+    if (this.vehicles.some(rig => rig.id === id)) return { ok: false, reason: 'You already own this rig.' };
+    if (this.credits < model.cost) return { ok: false, reason: 'More Credits are required for this rig.' };
+    for (let x = 1270; x + model.width <= 1438; x += 16) {
+      if (this.vehicles.some(rig => rig.y < 24 && rig.y + rig.height > -96
+        && x < rig.x + rig.width + 12 && x + model.width > rig.x - 12)) continue;
+      const rig = createVehicle(id, x, -model.height);
+      if (bodyIsBlocked(this.world, rig)) continue;
+      this.vehicles.push(rig);
+      this.credits -= model.cost;
+      this.audio.confirm();
+      return { ok: true, model };
+    }
+    return { ok: false, reason: 'Move a parked rig to clear the yard east of Rig Works.' };
+  }
+
+  syncRider() {
+    const rig = this.rig;
+    this.player.x = rig.x + (rig.width - this.player.width) / 2;
+    this.player.y = rig.y + rig.height - this.player.height;
+    this.player.facing = rig.facing;
+  }
+
+  board(rig) {
+    if (this.rig || !rig || this.nearbyRig !== rig) return false;
+    this.mounted = this.vehicles.indexOf(rig);
+    this.buildMode = false;
+    this.mining = null;
+    this.syncRider();
+    return true;
+  }
+
+  dismount() {
+    const rig = this.rig;
+    if (!rig) return false;
+    const w = this.player.width;
+    const h = this.player.height;
+    for (const [x, y] of [[rig.x - w - 3, rig.y + rig.height - h],
+      [rig.x + rig.width + 3, rig.y + rig.height - h], [rig.x + (rig.width - w) / 2, rig.y - h - 1]]) {
+      const player = createPlayer({ x, y, facing: rig.facing });
+      if (bodyIsBlocked(this.world, player)) continue;
+      this.mounted = null;
+      this.player = player;
+      Object.assign(rig, { active: false, vx: 0, vy: 0, work: [] });
+      return true;
+    }
+    this.announce('Clear an exit around the cab first.');
+    return false;
+  }
+
+  unloadRig(rig) {
+    if (!rig || this.nearbyRig !== rig || !cargoCount(rig)) return false;
+    const cargo = Object.entries(rig.cargo);
+    if (cargo.some(([key, amount]) => !Number.isSafeInteger((this.inventory[key] ?? 0) + amount))) return false;
+    for (const [key, amount] of cargo) this.inventory[key] = (this.inventory[key] ?? 0) + amount;
+    rig.cargo = {};
+    return true;
+  }
+
+  drive(dt, input) {
+    const rig = this.rig;
+    this.player.mining = false;
+    stepVehicle(rig, input, dt, this.world, {
+      canCut: (x, y) => !pavedTile(x, y),
+      onBreak: (tx, ty, id) => {
+        const material = MATERIALS[id];
+        if (material.value > 0) this.stats.mined++;
+        if (id === MAT.COPPER) this.stats.copper++;
+        this.dust(tx, ty, material, 11);
+        this.audio.hit(material, true);
+      },
+      onWork: (tx, ty, id) => {
+        if (Math.random() < 0.045) this.dust(tx, ty, MATERIALS[id], 2);
+      },
+      onBlocked: reason => this.announce({
+        cargo: 'Cargo full. Unload the rig to keep cutting.',
+        hardness: 'This formation needs a stronger rig.',
+        protected: 'Shop foundations are protected.',
+      }[reason]),
+    });
+    if (rig.active || Math.abs(rig.vx) > 2) this.audio.motor(rig.active);
+    this.syncRider();
+  }
+
   selectKit(id) {
-    if (!Object.hasOwn(BUILD, id) || !this.inventory[id]) return false;
+    if (this.rig || !Object.hasOwn(BUILD, id) || !this.inventory[id]) return false;
     this.buildKit = id;
     this.buildMode = true;
     this.removeMode = false;
@@ -234,6 +349,8 @@ export class Game {
   }
 
   resetPosition() {
+    if (this.rig) Object.assign(this.rig, { active: false, vx: 0, vy: 0, work: [] });
+    this.mounted = null;
     const spawn = createPlayer();
     this.player = createPlayer({ x: spawn.x, y: -6 * TILE });
     for (const offset of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
@@ -340,9 +457,12 @@ export class Game {
   update(dt, input) {
     this.time += dt;
     this.rescueWait = Math.max(0, this.rescueWait - dt);
-    stepPlayer(this.world, this.player, input, dt);
     this.player.building = Math.max(0, (this.player.building ?? 0) - dt);
-    this.mine(dt, input.mine && !this.buildMode);
+    if (this.rig) this.drive(dt, input);
+    else {
+      stepPlayer(this.world, this.player, input, dt);
+      this.mine(dt, input.mine && !this.buildMode);
+    }
     if (this.factory.objects.length) {
       this.factoryElapsed += dt;
       if (this.factoryElapsed >= 0.08) {
@@ -351,7 +471,7 @@ export class Game {
       }
     }
     this.stats.deepest = Math.max(this.stats.deepest, this.depth);
-    if (this.player.grounded && Math.abs(this.player.vx) > 40 && this.time >= this.footstepAt) {
+    if (!this.rig && this.player.grounded && Math.abs(this.player.vx) > 40 && this.time >= this.footstepAt) {
       this.footstepAt = this.time + (input.run ? 0.23 : 0.31);
       this.audio.step();
     }
