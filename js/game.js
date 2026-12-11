@@ -1,22 +1,17 @@
 import { AIR, MAT, MATERIALS, TILE, World } from './world.js';
 import { FieldAudio } from './audio.js';
 import { bodyIsBlocked, clearLine, createPlayer, stepPlayer } from './player.js';
+import { GAME_VERSION, SAVE_VERSION, WORLD_GENERATION_VERSION } from './save.js';
+import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quotePurchase, quoteSale } from './town.js';
 
 export const START_SEED = 'TF-0248';
-export const GAME_VERSION = '0.2.0';
-export const FIELD_PICK = Object.freeze({ id: 'tool', name: 'Field Pick', hardness: 1, reach: 4.25 });
+export { FIELD_PICK, GAME_VERSION };
 const RESCUE_COOLDOWN = 180;
 const MAX_PARTICLES = 150;
 const resourceByKey = new Map(MATERIALS.filter(material => material.value > 0).map(material => [material.key, material]));
 const tileAt = value => Math.floor(value / TILE);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const count = value => Number.isSafeInteger(value) ? Math.max(0, value) : 0;
-
-// The original site structures mark the trail to the shaft.
-const WORKSITE = Object.freeze([
-  { id: 'survey', name: 'Rustwater Survey', type: 'outpost', x: 195, y: -101, w: 150, h: 101 },
-  { id: 'shed', name: 'Drill Shed', type: 'shed', x: 390, y: -110, w: 162, h: 110 },
-]);
 
 export class Game {
   constructor(saved = {}, seed = START_SEED) {
@@ -27,7 +22,11 @@ export class Game {
     for (const [key, amount] of Object.entries(saved.inventory ?? {})) {
       if (resourceByKey.has(key) && count(amount)) this.inventory[key] = amount;
     }
-    this.stats = { mined: count(saved.stats?.mined), copper: count(saved.stats?.copper), deepest: count(saved.stats?.deepest) };
+    this.credits = count(saved.credits);
+    this.ownedPicks = [...new Set([FIELD_PICK.id, ...(saved.ownedPicks ?? []).filter(id => Object.hasOwn(PICKS, id))])];
+    this.equippedPick = this.ownedPicks.includes(saved.equippedPick) ? saved.equippedPick : FIELD_PICK.id;
+    this.stats = { mined: count(saved.stats?.mined), copper: count(saved.stats?.copper),
+      deepest: count(saved.stats?.deepest), sold: count(saved.stats?.sold) };
     this.settings = { controls: 'auto', sound: true, volume: 0.65, ...saved.settings };
     this.camera = { x: 0, y: 0, ready: false };
     this.target = null;
@@ -35,7 +34,7 @@ export class Game {
     this.time = 0;
     this.rescueWait = count(saved.rescueWait);
     this.particles = [];
-    this.towns = WORKSITE;
+    this.towns = SHOPS;
     this.lightRadius = 113;
     this.audio = new FieldAudio(this.settings.sound, this.settings.volume);
     this.lastNoticeAt = -100;
@@ -50,9 +49,12 @@ export class Game {
   }
 
   get location() {
-    if (this.player.x < -312 || this.player.x > 1464) return 'The Backcountry';
-    return 'Rustwater Outpost';
+    return districtAt(this.player.x);
   }
+
+  get nearbyShop() { return nearbyShop(this.player); }
+
+  get pick() { return PICKS[this.equippedPick]; }
 
   get area() {
     if (!this.depth) return 'Surface';
@@ -72,12 +74,15 @@ export class Game {
 
   snapshot() {
     return {
-      version: 2,
+      version: SAVE_VERSION,
       gameVersion: GAME_VERSION,
-      worldGenerationVersion: 1,
+      worldGenerationVersion: WORLD_GENERATION_VERSION,
       world: this.world.snapshot(),
       player: { x: this.player.x, y: this.player.y, facing: this.player.facing },
       inventory: { ...this.inventory },
+      credits: this.credits,
+      ownedPicks: this.ownedPicks.slice(),
+      equippedPick: this.equippedPick,
       stats: { ...this.stats },
       settings: { ...this.settings },
       rescueWait: Math.ceil(this.rescueWait),
@@ -89,6 +94,33 @@ export class Game {
     this.inventory[material.key] = (this.inventory[material.key] ?? 0) + 1;
     this.stats.mined++;
     if (material.id === MAT.COPPER) this.stats.copper++;
+  }
+
+  equipPick(id) {
+    if (!this.ownedPicks.includes(id)) return false;
+    this.equippedPick = id;
+    this.mining = null;
+    return true;
+  }
+
+  buyPick(id) {
+    const result = quotePurchase(this.nearbyShop, id, this.credits, this.ownedPicks);
+    if (!result.ok) return result;
+    this.credits = result.credits;
+    this.ownedPicks = result.ownedPicks;
+    this.equipPick(id);
+    this.audio.confirm();
+    return result;
+  }
+
+  sellSamples(key, quantity) {
+    const result = quoteSale(this.nearbyShop, this.inventory, this.credits, key, quantity);
+    if (!result.ok) return result;
+    this.inventory = result.inventory;
+    this.credits = result.credits;
+    this.stats.sold = Math.min(Number.MAX_SAFE_INTEGER, this.stats.sold + result.count);
+    this.audio.confirm();
+    return result;
   }
 
   announce(message) {
@@ -139,7 +171,7 @@ export class Game {
     const { x, y, width, height } = this.player;
     const ox = x + width * 0.5;
     const oy = y + height * 0.48;
-    return Math.hypot((tx + 0.5) * TILE - ox, (ty + 0.5) * TILE - oy) <= FIELD_PICK.reach * TILE
+    return Math.hypot((tx + 0.5) * TILE - ox, (ty + 0.5) * TILE - oy) <= this.pick.reach * TILE
       && clearLine(this.world, ox, oy, tx, ty);
   }
 
@@ -172,9 +204,14 @@ export class Game {
       this.mining = null;
       return;
     }
-    if (material.hardness > FIELD_PICK.hardness) {
+    if (pavedTile(tx, ty)) {
+      this.announce('Shop foundations are protected.');
+      return;
+    }
+    if (material.hardness > this.pick.hardness) {
       this.mining = null;
-      this.announce(id === MAT.BEDROCK ? 'Bedrock cannot be mined.' : `The field pick is too soft for ${material.name.toLowerCase()}.`);
+      this.announce(id === MAT.BEDROCK ? 'Bedrock cannot be mined.'
+        : `${material.name} needs a tier ${material.hardness} pickaxe.`);
       return;
     }
     if (this.mining?.tx !== tx || this.mining.ty !== ty || this.mining.id !== id) {
@@ -182,7 +219,7 @@ export class Game {
     }
     this.player.mining = true;
     this.player.facing = (tx + 0.5) * TILE < this.player.x + this.player.width / 2 ? -1 : 1;
-    this.mining.progress += dt / material.time;
+    this.mining.progress += dt * this.pick.speed / material.time;
     if (this.mining.progress >= this.mining.nextDust && this.mining.progress < 1) {
       this.mining.nextDust += 0.23;
       this.dust(tx, ty, material, 3);
@@ -242,6 +279,14 @@ export class Game {
       description: 'Hold Mine on nearby terrain to collect six samples.', progress: this.stats.mined, max: 6 };
     if (this.stats.copper < 3) return { title: 'Follow the copper',
       description: 'Take the ladder below Rustwater and look for orange seams.', progress: this.stats.copper, max: 3 };
+    if (!this.stats.sold) return { title: 'Sell your first samples',
+      description: 'Walk east to the Ore Exchange and sell the minerals you found.', progress: 0, max: 1 };
+    if (!this.ownedPicks.includes('iron_pick')) return { title: 'Upgrade your pickaxe',
+      description: 'Buy an iron pick at Rustwater Supply. It can cut limestone and iron ore.',
+      progress: Math.min(this.credits, PICKS.iron_pick.cost), max: PICKS.iron_pick.cost };
+    if (!this.ownedPicks.includes('steel_pick')) return { title: 'Find Highland Forge',
+      description: 'Head west to Highland Junction for a steel pickaxe that can cut granite and quartz.',
+      progress: Math.min(this.credits, PICKS.steel_pick.cost), max: PICKS.steel_pick.cost };
     return { title: 'Trace the lower caverns',
       description: 'Follow the vein into the shallow caves. Use the ladder to return to the surface.',
       progress: Math.min(this.stats.deepest, 10), max: 10 };

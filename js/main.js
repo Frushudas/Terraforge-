@@ -1,6 +1,7 @@
-import { FIELD_PICK, Game, START_SEED } from './game.js';
+import { Game, START_SEED } from './game.js';
 import { Renderer } from './render.js';
 import { SaveStore } from './save.js';
+import { PICKS, quoteSale, unitPrice } from './town.js';
 import { UI } from './ui.js';
 
 const STEP = 1 / 120;
@@ -33,6 +34,7 @@ let jumpQueued = false;
 let accumulator = 0;
 let dirtyFrame = true;
 let changingWorld = false;
+let shopFeedback = '';
 
 function clearInput() {
   keys.clear();
@@ -55,17 +57,20 @@ function useGame(next) {
 
 function renderHUD() {
   const nearbyLadder = Math.abs(game.player.x + game.player.width / 2 - 60) < 33 && game.depth < 11;
+  const shop = game.nearbyShop;
   ui.render({
     depth: game.depth,
+    credits: game.credits,
     samples: game.sampleCount,
     seed: game.world.seed,
     location: game.location,
     area: game.area,
-    tool: FIELD_PICK.name,
+    tool: game.pick.name,
     objective: game.objective(),
     resources: game.resources(),
-    hotbar: [{ id: FIELD_PICK.id, label: FIELD_PICK.name, icon: 'pick' }],
-    selected: 0,
+    hotbar: game.ownedPicks.map(id => ({ id, label: PICKS[id].name, icon: 'pick' })),
+    selected: game.ownedPicks.indexOf(game.equippedPick),
+    nearbyShop: shop && { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : 'Shop' },
     controls: game.settings.controls,
     status: saveState,
     paused: Boolean(panel),
@@ -98,13 +103,56 @@ async function saveField(quiet = false, force = false) {
 function button(label, action, options = {}) { return { label, action, ...options }; }
 function done(label = 'Continue') { return button(label, 'close', { primary: true }); }
 
+function pickRow(pick) {
+  return {
+    name: pick.name,
+    description: `${pick.description} Tier ${pick.hardness} · ${pick.speed}× mining speed · ${pick.reach} tiles reach.`,
+    icon: 'pick',
+  };
+}
+
+function shopSpec(shop) {
+  if (!shop) return { title: 'Shop', body: 'Walk up to the shop door to trade.', actions: [done('Back to world')] };
+  const dialog = { title: shop.name, subtitle: `${shop.district} · ${game.credits} Credits`, actions: [done('Back to world')] };
+  if (shop.type === 'outfitter') {
+    return {
+      ...dialog,
+      body: shopFeedback || undefined,
+      items: shop.picks.map(id => {
+        const pick = PICKS[id];
+        const owned = game.ownedPicks.includes(id);
+        const equipped = game.equippedPick === id;
+        const actions = owned ? (equipped ? [] : [button('Equip', 'equip-pick', { value: id })])
+          : [button(`Buy for ${pick.cost}`, 'buy-pick', { value: id, disabled: game.credits < pick.cost, primary: true })];
+        return { ...pickRow(pick), meta: equipped ? 'Equipped' : owned ? 'Owned' : `${pick.cost} Credits`, actions };
+      }),
+    };
+  }
+  const offer = quoteSale(shop, game.inventory, game.credits);
+  const items = game.resources().flatMap(material => {
+    const price = unitPrice(shop, material.key);
+    if (!price) return [];
+    const actions = [button('Sell 1', 'sell-one', { value: material.key })];
+    if (material.count > 1) actions.push(button('Sell stack', 'sell-stack', { value: material.key }));
+    return [{ ...material, description: `${material.count} in pack · ${price} Credits each`,
+      meta: `${price * material.count} Credits`, actions }];
+  });
+  if (offer.ok && items.length > 1) dialog.actions.unshift(button(`Sell all for ${offer.earned}`, 'sell-all'));
+  return { ...dialog, body: shopFeedback || (!items.length ? 'Bring raw minerals from the mine to sell here.' : undefined), items };
+}
+
 function panelSpec(kind) {
+  if (kind === 'shop') return shopSpec(game.nearbyShop);
   if (kind === 'inventory') {
     const resources = game.resources().sort((a, b) => b.count - a.count);
+    const picks = game.ownedPicks.map(id => {
+      const equipped = game.equippedPick === id;
+      return { ...pickRow(PICKS[id]), meta: equipped ? 'Equipped' : 'Owned',
+        actions: equipped ? [] : [button('Equip', 'equip-pick', { value: id })] };
+    });
     return {
-      title: 'Inventory', subtitle: `${game.sampleCount} samples`,
-      items: [{ name: FIELD_PICK.name, description: 'Works loose ground, soft stone, coal and copper.', icon: 'pick', meta: 'Equipped' },
-        ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
+      title: 'Inventory', subtitle: `${game.sampleCount} samples · ${game.credits} Credits`,
+      items: [...picks, ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
       actions: [done('Back to world')],
     };
   }
@@ -171,11 +219,34 @@ function closePanel() {
     return;
   }
   panel = null;
+  shopFeedback = '';
   clearInput();
   accumulator = 0;
   ui.close();
   renderHUD();
   dirtyFrame = true;
+}
+
+function interactAtShop() {
+  if (!game.nearbyShop || panel) return false;
+  shopFeedback = '';
+  game.audio.unlock();
+  openPanel('shop');
+  return true;
+}
+
+function equip(id) {
+  if (!game.equipPick(id)) return;
+  if (panel === 'inventory' || panel === 'shop') ui.dialog(panelSpec(panel));
+  renderHUD();
+  void saveField(true);
+}
+
+function settleTrade(result, message) {
+  shopFeedback = result.ok ? message : result.reason;
+  ui.dialog(panelSpec('shop'));
+  renderHUD();
+  if (result.ok) void saveField(true);
 }
 
 function explainFailure(error) {
@@ -225,9 +296,20 @@ async function action({ detail: { action: command, value } }) {
   if (command === 'pause') panel === 'pause' ? closePanel() : openPanel('pause');
   if (command === 'pause-menu') openPanel('pause');
   if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery'].includes(command)) openPanel(command);
+  if (command === 'interact') interactAtShop();
   if (command === 'hotbar' && !panel) {
+    equip(game.ownedPicks[Number(value)]);
     ui.canvas.focus({ preventScroll: true });
     game.audio.unlock();
+  }
+  if (command === 'equip-pick' && (panel === 'inventory' || panel === 'shop')) equip(value);
+  if (command === 'buy-pick' && panel === 'shop') {
+    const result = game.buyPick(value);
+    settleTrade(result, result.ok ? `${result.item.name} equipped.` : '');
+  }
+  if (['sell-one', 'sell-stack', 'sell-all'].includes(command) && panel === 'shop') {
+    const result = game.sellSamples(command === 'sell-all' ? undefined : value, command === 'sell-one' ? 1 : undefined);
+    settleTrade(result, result.ok ? `Received ${result.earned} Credits for ${result.count} sample${result.count === 1 ? '' : 's'}.` : '');
   }
   if (command === 'control-mode') {
     game.settings.controls = value;
@@ -306,6 +388,14 @@ function keyDown(event) {
     if (!event.repeat) openPanel('inventory');
     return;
   }
+  if (code === 'KeyE') {
+    if (!event.repeat && interactAtShop()) event.preventDefault();
+    return;
+  }
+  if (/^Digit[1-3]$/.test(code)) {
+    if (!event.repeat) equip(game.ownedPicks[Number(code.at(-1)) - 1]);
+    return;
+  }
   if (!MOVEMENT_KEYS.has(code)) return;
   event.preventDefault();
   game.audio.unlock();
@@ -331,9 +421,15 @@ function pointerDown(event) {
   event.preventDefault();
   const touch = event.pointerType === 'touch';
   if (touch && targetPointer.touch !== null) return;
+  pointAt(event);
+  const shop = game.nearbyShop;
+  if (!touch && shop && Math.abs(game.camera.x + targetPointer.x - shop.doorX) <= 23) {
+    const y = game.camera.y + targetPointer.y;
+    const floor = shop.y + shop.h;
+    if (y >= floor - 50 && y <= floor && interactAtShop()) return;
+  }
   if (touch) targetPointer.touch = event.pointerId;
   else targetPointer.mouse = event.pointerId;
-  pointAt(event);
   game.audio.unlock();
   try { ui.canvas.setPointerCapture(event.pointerId); } catch { /* The pointer may already have ended. */ }
 }

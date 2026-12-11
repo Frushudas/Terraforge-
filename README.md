@@ -1,10 +1,10 @@
 # Terraforge
 
-Terraforge is a single-player browser game about exploring and excavating a continuous underground world. The current build covers Stages 1 and 2. See the [development changelog](./CHANGELOG.md) for what is available and what is planned.
+Terraforge is a single-player browser game about exploring a continuous underground, mining minerals, and trading at surface towns. The Stage 3 playtest includes physical shops and Credits. [Development changelog](./CHANGELOG.md)
 
 ## Play locally
 
-From the project directory, run `npm start` and open [localhost:3000](http://localhost:3000/). The server uses Python 3 and serves the game directly. Run the simulation tests with `npm test` using Node.js.
+Switch to the branch you want to test, then run `npm start` from the project directory and open [localhost:3000](http://localhost:3000/). The server uses Python 3 and serves the files in the current checkout. Run the simulation tests with `npm test` using Node.js.
 
 A Cloud workspace preview is available while its server is running. Publish the project to GitHub Pages when you need a persistent address.
 
@@ -14,14 +14,17 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Climb a ladder | W/S or the up and down arrow keys |
 | Sprint and jump | Shift and Space |
 | Aim and mine | Point and hold the left mouse button |
+| Open a nearby shop | E |
 | Inventory | Tab |
 | Pause or close a panel | Esc |
 
-On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Change input modes in Settings. Landscape leaves the most room for the playfield.
+On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront and tap **Interact** to trade. Change input modes in Settings. Landscape leaves the most room for the playfield.
 
-## Stage 2 playtest
+## Stage 3 playtest
 
-Walk beside an exposed patch of ground and hold Mine on a nearby tile. Hold long enough for the crack to spread and the material to break. Check your pack for the recovered resource. The ladder at Rustwater reaches the first mineral seams. Nearby formations vary in hardness, so follow a softer seam when your field pick cannot work the rock.
+Hold Mine on a reachable tile until it breaks. The ladder at Rustwater reaches copper and other shallow seams. Bring recovered samples to the **Ore Exchange** in Rustwater or **Junction Assay** in Highland Junction and sell them for Credits.
+
+**Rustwater Supply** sells the iron pick for 40 Credits. **Highland Forge** also stocks the steel pick for 165 Credits. Upgraded picks work harder formations and speed up excavation.
 
 ## Save and move a world
 
@@ -33,4 +36,4 @@ Publish the repository root as the Pages source. All game URLs are relative, so 
 
 On iPad, open the HTTPS Pages site in Safari and use **Share → Add to Home Screen**. Visit once online so the service worker can cache the app. Further visits can run without a network connection. Browser storage holds the save on that device.
 
-When releasing changes to cached files, update `VERSION` and the asset list in `sw.js` as needed. Close all open Terraforge tabs to activate the updated app shell on the next visit.
+When releasing changes to cached files, update `VERSION` and the asset list in `sw.js` as needed. After visiting the updated site online, close all open Terraforge tabs or Home Screen windows and reopen the same address to activate the new app shell. The browser upgrades older saves when they load. [Save format and migrations](./SAVE_FORMAT.md)

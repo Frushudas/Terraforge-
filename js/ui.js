@@ -41,8 +41,9 @@ export class UI {
     this.layer = document.getElementById('dialog-layer');
     this.container = this.layer.querySelector('.game-dialog');
     this.elements = Object.fromEntries([
-      'hud-samples', 'hud-depth', 'hud-location', 'hud-area', 'hud-status', 'hud-tool',
+      'hud-credits', 'hud-samples', 'hud-depth', 'hud-location', 'hud-area', 'hud-status', 'hud-tool',
       'hud-seed', 'pause-icon', 'context-hint', 'hint-key', 'hint-text', 'notice', 'hotbar',
+      'touch-trade', 'touch-trade-label',
       'objective-title', 'objective-description', 'objective-progress', 'progress-track', 'progress-fill',
       'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-content', 'dialog-actions',
       'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
@@ -115,6 +116,7 @@ export class UI {
       this.shell.dataset.controls = controlMode;
     }
 
+    if (state.credits !== undefined) text(els['hud-credits'], numberFormat.format(state.credits));
     if (state.depth !== undefined) text(els['hud-depth'], typeof state.depth === 'number' ? `${numberFormat.format(state.depth)} m` : state.depth);
     if (state.samples !== undefined) text(els['hud-samples'], numberFormat.format(state.samples));
     if (state.seed !== undefined) text(els['hud-seed'], state.seed);
@@ -131,14 +133,29 @@ export class UI {
       this.pauseButton.title = `${pauseLabel} (Esc)`;
       els['pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     }
-    this.renderHint(state.hint);
+    this.renderHint(state.hint, paused ? null : state.nearbyShop);
     if (state.objective) this.renderObjective(state.objective);
     if (state.resources) this.renderResources(state.resources);
     if (state.hotbar) this.renderHotbar(state.hotbar, state.selected);
   }
 
-  renderHint(hint) {
+  renderHint(hint, nearbyShop) {
     const els = this.elements;
+    const name = typeof nearbyShop === 'string' ? nearbyShop : nearbyShop?.name;
+    const showTrade = Boolean(nearbyShop) && this.controlMode === 'mobile';
+    const tradeButton = els['touch-trade'];
+    tradeButton.hidden = !showTrade;
+    tradeButton.disabled = !showTrade;
+    if (nearbyShop) {
+      const actionLabel = nearbyShop.actionLabel ?? 'Trade';
+      const description = nearbyShop.hint ?? (name ? `${actionLabel} at ${name}` : actionLabel);
+      if (showTrade) {
+        text(els['touch-trade-label'], actionLabel);
+        if (tradeButton.getAttribute('aria-label') !== description) tradeButton.setAttribute('aria-label', description);
+      }
+      hint = { key: showTrade ? undefined : 'E', text: showTrade && name ? name : description };
+    }
+    els['context-hint'].classList.toggle('shop-hint', Boolean(nearbyShop));
     const label = typeof hint === 'object' && hint !== null ? hint.text : hint;
     const key = typeof hint === 'object' && hint !== null ? hint.key : undefined;
     els['context-hint'].hidden = !label;
@@ -226,6 +243,9 @@ export class UI {
   dialog({ title, subtitle, body, items = [], actions = [] }) {
     const els = this.elements;
     const opening = !this.isOpen;
+    const samePanel = !opening && els['dialog-title'].textContent === title;
+    const scrollTop = samePanel ? els['dialog-content'].scrollTop : 0;
+    const activeCommand = samePanel ? document.activeElement?.dataset.dialogCommand : undefined;
     if (opening) {
       this.previousFocus = document.activeElement;
       this.resetHeld();
@@ -243,7 +263,14 @@ export class UI {
     els['dialog-actions'].replaceChildren(...actions.map((action) => this.dialogButton(action)));
     this.layer.hidden = false;
     this.shell.inert = true;
-    if (opening) this.container.focus();
+    els['dialog-content'].scrollTop = scrollTop;
+    if (activeCommand) {
+      const replacement = Array.from(this.container.querySelectorAll('.dialog-button:not(:disabled)'))
+        .find(node => node.dataset.dialogCommand === activeCommand);
+      (replacement ?? this.container).focus({ preventScroll: true });
+    } else if (!samePanel || !this.container.contains(document.activeElement)) {
+      this.container.focus({ preventScroll: true });
+    }
   }
 
   dialogItem(item) {
@@ -270,6 +297,7 @@ export class UI {
     const node = element('button', primary ? 'dialog-button primary' : 'dialog-button', label);
     node.type = 'button';
     node.disabled = disabled;
+    node.dataset.dialogCommand = JSON.stringify([action, value]);
     node.addEventListener('click', () => publish(action, value));
     return node;
   }

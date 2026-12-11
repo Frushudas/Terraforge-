@@ -57,7 +57,7 @@ test('hardness and reach gates preserve blocks and sample counts', () => {
   advance(game, 260, { ...idle, mine: true });
   assert.equal(game.world.get(4, 0), MAT.GRANITE);
   assert.equal(game.sampleCount, 0);
-  assert.match(game.noticeText, /granite/);
+  assert.match(game.noticeText, /granite/i);
   game.setTarget(10.5 * TILE, 0.5 * TILE);
   advance(game, 260, { ...idle, mine: true });
   assert.notEqual(game.world.get(10, 0), MAT.AIR);
@@ -87,4 +87,25 @@ test('recovering from a shaft restores the miner and leaves some samples behind'
   assert.equal(game.player.x, 100);
   assert.equal(game.sampleCount, 6);
   assert.equal(game.rescue(), false);
+});
+
+test('visiting shops turns copper into a durable upgrade that opens harder rock', () => {
+  const game = new Game({ inventory: { copper: 3 } });
+  assert.equal(game.sellSamples('copper').ok, false);
+  game.player.x = 464;
+  assert.equal(game.sellSamples('copper').earned, 42);
+  assert.equal(game.sampleCount, 0);
+  assert.equal(game.buyPick('iron_pick').ok, false);
+  game.player.x = 263;
+  assert.equal(game.buyPick('iron_pick').ok, true);
+  assert.equal(game.credits, 2);
+  assert.equal(game.buyPick('iron_pick').ok, false);
+  const restored = new Game(game.snapshot());
+  assert.equal(restored.pick.id, 'iron_pick');
+  assert.equal(restored.stats.sold, 3);
+  restored.player.x = 100;
+  restored.world.set(4, 0, MAT.IRON);
+  restored.setTarget(4.5 * TILE, 0.5 * TILE);
+  advance(restored, 140, { ...idle, mine: true });
+  assert.equal(restored.inventory.iron, 1);
 });

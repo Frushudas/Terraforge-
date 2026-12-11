@@ -55,6 +55,7 @@ button:disabled { cursor: default; opacity: .48; }
 .readout { min-width: 114px; display: flex; align-items: center; gap: 10px; padding: 0 19px; border-left: 1px solid var(--line); }
 .readout:last-child { border-right: 1px solid var(--line); }
 .readout-icon { width: 20px; height: 20px; color: #9ab0aa; }
+.credit-icon, #hud-credits { color: var(--amber); }
 .specimen-icon { color: #8eb6b1; }
 .readout-label, .dock-label { display: block; color: var(--muted); font: 600 9px/1.15 var(--mono); letter-spacing: 1.15px; text-transform: uppercase; }
 .readout strong { display: block; margin-top: 5px; font: 700 17px/1 var(--mono); white-space: nowrap; }
@@ -197,11 +198,17 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
 .touch-left { grid-row: 2; grid-column: 1; }
 .touch-down { grid-row: 2; grid-column: 2; }
 .touch-right { grid-row: 2; grid-column: 3; }
-.touch-actions { display: flex; align-items: flex-end; gap: 6px; }
+.touch-actions { position: relative; display: flex; align-items: flex-end; gap: 6px; }
 .touch-actions button { min-width: 49px; width: 7.5vw; max-width: 65px; height: 56px; flex-direction: column; gap: 4px; font: 700 9px/1 var(--mono); text-transform: uppercase; }
 .touch-actions .glyph { width: 21px; height: 21px; }
 .touch-actions .touch-mine { min-width: 55px; height: 66px; color: #ffdd9c; background: #3d3125df; border-color: #d3aa74; }
 .touch-actions .touch-mine .glyph { width: 26px; height: 26px; }
+.touch-actions .touch-trade {
+  position: absolute; right: 0; bottom: calc(100% + 7px); min-width: 55px; height: 46px; gap: 2px;
+  color: #fae1ac; background: #394138e8; border-color: #dbb984;
+}
+.touch-actions .touch-trade .glyph { width: 19px; height: 19px; }
+.game-shell[data-controls='mobile'] .shop-hint { bottom: 112px; max-width: 60%; text-align: center; }
 
 .dialog-layer { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 12px; }
 .dialog-backdrop { position: absolute; inset: 0; background: #0a1114bd; }
@@ -296,6 +303,7 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   .hotbar { grid-auto-columns: 34px; }
   .game-shell[data-controls='mobile'] .touch-controls { bottom: 8px; left: 9px; right: 9px; }
   .game-shell[data-controls='mobile'] .context-hint { bottom: 12px; }
+  .game-shell[data-controls='mobile'] .shop-hint { bottom: 102px; }
   .touch-directions { grid-template-rows: repeat(2, 43px); }
   .touch-actions button { height: 47px; }
   .touch-actions .touch-mine { height: 56px; }
@@ -311,6 +319,10 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   .readout { min-width: 35px; }
   .dialog-item { gap: 6px; }
   .dialog-item > .glyph { display: none; }
+}
+@media (max-width: 345px) {
+  .topbar-inner { grid-template-columns: minmax(28px, 1fr) auto auto; }
+  .brand-type { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (prefers-reduced-motion: reduce) { #progress-fill { transition: none; } }
 

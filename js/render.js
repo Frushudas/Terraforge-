@@ -1,7 +1,15 @@
 import { TILE, MAT, MATERIALS } from './world.js';
 
-const OUTPOST_COLORS = ['#aa5747', '#713c34', '#e3b67d'];
-const SHED_COLORS = ['#a97947', '#6b523d', '#e7bf73'];
+const SHOP_COLORS = {
+  rustwater: {
+    outfitter: { wall: '#aa5747', shadow: '#713c34', roof: '#aa5747', trim: '#f0cb8e' },
+    exchange: { wall: '#a97947', shadow: '#6b523d', roof: '#a97947', trim: '#f0d286' },
+  },
+  highland: {
+    outfitter: { wall: '#798789', shadow: '#525f64', roof: '#4e6f79', trim: '#d8d1af' },
+    exchange: { wall: '#667f73', shadow: '#475f57', roof: '#49665d', trim: '#ddd4a5' },
+  },
+};
 
 const EARTH_COLORS = {
   DIRT: ['#51443e', '#55463f', '#4b403c', '#615047', '#413833'],
@@ -255,14 +263,75 @@ function windowBay(ctx, x, y, width, height, allLit = true) {
   rect(ctx, x, y + Math.floor(height / 2), width, 2, '#695344');
 }
 
-function drawBuilding(ctx, building) {
-  const { x, y, w, h, type } = building;
-  const wide = type === 'shed' || type === 'vehicle';
-  const [wall, shadow, trim] = wide ? SHED_COLORS : OUTPOST_COLORS;
+function drawShopDoor(ctx, center, bottom, wide, nearby, trim) {
+  const width = wide ? 32 : 20;
+  const height = wide ? 38 : 32;
+  const left = Math.round(center - width / 2);
+  const top = bottom - height - 2;
+  rect(ctx, left - 3, top - 4, width + 6, height + 5, '#3e3931');
+  rect(ctx, left, top, width, height, nearby ? '#726049' : '#564438');
+  rect(ctx, left + 3, top + 3, width - 6, 12, '#745743');
+  rect(ctx, left + 5, top + 5, width - 10, 8, nearby ? '#f0c27d' : '#ce9660');
+  if (wide) rect(ctx, center - 1, top, 2, height, '#403b32');
+  rect(ctx, wide ? center + 3 : left + width - 6, bottom - 15, 2, 2, trim);
+  rect(ctx, left - 5, bottom - 3, width + 10, 2, nearby ? trim : '#908066');
+
+  const lanternY = top - 10;
+  rect(ctx, center - 4, lanternY, 8, 6, '#3d4238');
+  rect(ctx, center - 2, lanternY + 1, 4, 3, nearby ? '#ffe4a8' : '#bd935b');
+  if (!nearby) return;
+  const glow = ctx.createRadialGradient(center, lanternY + 2, 1, center, lanternY + 2, 17);
+  glow.addColorStop(0, 'rgba(255,215,146,.37)');
+  glow.addColorStop(1, 'rgba(255,215,146,0)');
+  rect(ctx, center - 17, lanternY - 15, 34, 34, glow);
+}
+
+function drawOreBays(ctx, x, w, center, bottom) {
+  const bayWidth = Math.min(37, Math.floor(w * .24));
+  for (const [left, mineral] of [[center - bayWidth - 26, '#c88c61'], [center + 26, '#b7c8b7']]) {
+    windowBay(ctx, left, bottom - 42, bayWidth, 24);
+    rect(ctx, left + 2, bottom - 24, bayWidth - 4, 5, '#776555');
+    polygon(ctx, [[left + 6, bottom - 23], [left + 11, bottom - 32], [left + 16, bottom - 23]], mineral);
+    polygon(ctx, [[left + 19, bottom - 23], [left + 23, bottom - 30], [left + 30, bottom - 23]], mineral);
+    rect(ctx, left - 4, bottom - 15, bayWidth + 8, 3, '#4d493d');
+  }
+  rect(ctx, x + 5, bottom - 12, 4, 8, '#5e5a48');
+  rect(ctx, x + w - 9, bottom - 12, 4, 8, '#5e5a48');
+}
+
+function drawShopRoof(ctx, x, y, w, exchange, highland, palette) {
+  const roofTop = y - (highland ? 23 : exchange ? 8 : 13);
+  const roofBottom = y + (exchange ? 9 : 11);
+  const inset = highland ? Math.floor(w * .34) : exchange ? 16 : 20;
+  polygon(ctx, [[x - 6, roofBottom - 2], [x + inset, roofTop], [x + w - inset, roofTop], [x + w + 6, roofBottom - 2], [x + w + 6, roofBottom + 3], [x - 6, roofBottom + 3]], '#343631');
+  polygon(ctx, [[x - 3, roofBottom - 3], [x + inset, roofTop + 2], [x + w - inset, roofTop + 2], [x + w + 3, roofBottom - 3]], palette.roof);
+  rect(ctx, x - 6, roofBottom + 1, w + 12, 2, '#302e28');
+  rect(ctx, x - 4, roofBottom - 2, w + 8, 2, palette.trim);
+  if (highland) {
+    stroke(ctx, [[x + 7, roofBottom - 5], [x + inset + 3, roofTop + 5], [x + w - inset - 3, roofTop + 5], [x + w - 7, roofBottom - 5]], '#8b9b93', 1);
+  }
+  for (let j = x + inset + 2; j < x + w - inset; j += 12) {
+    const flare = (j - x - w * .5) * (highland ? .6 : .18);
+    stroke(ctx, [[j, roofTop + 2], [j + flare, roofBottom - 3]], palette.shadow, 2);
+  }
+
+  const chimney = Math.floor(x + w * (highland ? .68 : .78));
+  const chimneyY = highland ? roofTop - 18 : roofTop - 15;
+  const chimneyHeight = highland ? 31 : 16;
+  rect(ctx, chimney, chimneyY, 7, chimneyHeight, '#49483c');
+  rect(ctx, chimney + 1, chimneyY + 1, 3, chimneyHeight - 1, '#7b6e54');
+  rect(ctx, chimney - 1, chimneyY - 1, 9, 3, '#424238');
+}
+
+function drawShop(ctx, shop, nearby) {
+  const { x, y, w, h, type, doorX } = shop;
+  const exchange = type === 'exchange';
+  const highland = shop.district === 'Highland Junction';
+  const palette = SHOP_COLORS[highland ? 'highland' : 'rustwater'][type];
+  const { wall, shadow, trim } = palette;
   const bottom = y + h;
-  const roofTop = y - (wide ? 8 : 13);
-  const roofBottom = y + (wide ? 9 : 11);
-  const roofInset = wide ? 16 : 20;
+  const courseHeight = highland ? 10 : 7;
+  const courseLength = highland ? 25 : 19;
 
   rect(ctx, x - 7, bottom - 3, w + 14, 4, '#323832');
   rect(ctx, x, y, w, h, '#302f2c');
@@ -271,72 +340,39 @@ function drawBuilding(ctx, building) {
   rect(ctx, x + w - 11, y + 9, 8, h - 10, shadow);
   rect(ctx, x + 3, bottom - 11, w - 6, 8, '#45443b');
   rect(ctx, x + 3, bottom - 9, w - 6, 2, '#5e5a48');
-  for (let dy = y + 18; dy < bottom - 8; dy += 7) {
+  for (let dy = y + 18; dy < bottom - 8; dy += courseHeight) {
     rect(ctx, x + 4, dy, w - 8, 1, shadow);
-    for (let dx = x + 7 + (dy % 3) * 5; dx < x + w - 6; dx += 19) {
-      rect(ctx, dx, dy + 1, 1, 5, shadow);
+    for (let dx = x + 7 + (dy % 3) * 5; dx < x + w - 6; dx += courseLength) {
+      rect(ctx, dx, dy + 1, 1, courseHeight - 2, shadow);
+      if (highland) rect(ctx, dx + 2, dy + 2, 8, 1, '#a2a69033');
     }
   }
 
-  if (wide) {
-    const doorX = x + 23;
-    const doorW = w - 53;
-    rect(ctx, doorX - 4, y + 39, doorW + 8, h - 40, '#42382e');
-    rect(ctx, doorX, y + 42, doorW, h - 43, '#252d2c');
-    rect(ctx, doorX + 4, y + 46, doorW - 8, 12, '#4d5145');
-    for (let j = 0; j < 5; j++) rect(ctx, doorX + 5, y + 47 + j * 2, doorW - 10, 1, '#666354');
-    for (let j = 1; j < 4; j++) rect(ctx, doorX + j * doorW / 4, y + 59, 2, h - 65, '#303b35');
-    rect(ctx, doorX + 6, bottom - 19, doorW - 12, 4, '#594d3b');
-    rect(ctx, doorX + 10, bottom - 18, doorW - 20, 1, '#8e7655');
-    rect(ctx, doorX + doorW / 2 - 4, y + 62, 8, 2, '#ead08a');
-    rect(ctx, doorX + doorW / 2 - 2, y + 64, 4, 2, '#ad8150');
-    windowBay(ctx, x + w - 22, y + 47, 10, 20, false);
-    for (let j = 0; j < 5; j++) {
-      rect(ctx, doorX - 3, bottom - 5 - j * 4, 3, 2, '#c99557');
-      rect(ctx, doorX + doorW, bottom - 5 - j * 4, 3, 2, '#c99557');
-    }
+  if (exchange) {
+    drawOreBays(ctx, x, w, doorX, bottom);
   } else {
-    const doorX = x + w / 2 - 10;
-    rect(ctx, doorX - 3, bottom - 37, 26, 36, '#3e3931');
-    rect(ctx, doorX, bottom - 34, 20, 32, '#564438');
-    rect(ctx, doorX + 3, bottom - 31, 14, 12, '#745743');
-    rect(ctx, doorX + 5, bottom - 29, 10, 8, '#ce9660');
-    rect(ctx, doorX + 14, bottom - 15, 2, 2, trim);
-    windowBay(ctx, x + 16, bottom - 38, 21, 19);
-    windowBay(ctx, x + w - 38, bottom - 38, 19, 19);
+    const windowHeight = highland ? 28 : 19;
+    windowBay(ctx, x + 18, bottom - 19 - windowHeight, highland ? 26 : 21, windowHeight);
+    windowBay(ctx, x + w - (highland ? 48 : 38), bottom - 19 - windowHeight, highland ? 26 : 19, windowHeight);
     rect(ctx, x + 12, bottom - 14, 29, 3, '#4d493d');
     rect(ctx, x + w - 42, bottom - 14, 27, 3, '#4d493d');
-    rect(ctx, doorX - 5, bottom - 3, 30, 2, '#908066');
   }
+  drawShopDoor(ctx, doorX, bottom, exchange, nearby, trim);
+  drawShopRoof(ctx, x, y, w, exchange, highland, palette);
 
-  const roof = [[x - 6, roofBottom - 2], [x + roofInset, roofTop], [x + w - roofInset, roofTop], [x + w + 6, roofBottom - 2], [x + w + 6, roofBottom + 3], [x - 6, roofBottom + 3]];
-  polygon(ctx, roof, '#343631');
-  polygon(ctx, [[x - 3, roofBottom - 3], [x + roofInset, roofTop + 2], [x + w - roofInset, roofTop + 2], [x + w + 3, roofBottom - 3]], wall);
-  rect(ctx, x - 6, roofBottom + 1, w + 12, 2, '#302e28');
-  rect(ctx, x - 4, roofBottom - 2, w + 8, 2, trim);
-  for (let j = x + roofInset + 2; j < x + w - roofInset; j += 12) {
-    const flare = (j - x - w * .5) * .18;
-    stroke(ctx, [[j, roofTop + 2], [j + flare, roofBottom - 3]], shadow, 2);
-  }
-
-  const signWidth = Math.min(w - 26, wide ? 115 : 99);
+  const signWidth = Math.min(w - 24, shop.name.length * 6 + 22);
   const signX = Math.floor(x + (w - signWidth) / 2);
   const signY = y + 17;
-  rect(ctx, signX - 2, signY - 2, signWidth + 4, 17, '#353832');
-  rect(ctx, signX, signY, signWidth, 13, shadow);
+  rect(ctx, signX - 2, signY - 2, signWidth + 4, 19, '#353832');
+  rect(ctx, signX, signY, signWidth, 15, '#363b33');
   rect(ctx, signX, signY, signWidth, 1, trim);
-  rect(ctx, signX + 3, signY + 5, 2, 2, trim);
-  rect(ctx, signX + signWidth - 5, signY + 5, 2, 2, trim);
+  rect(ctx, signX + 3, signY + 6, 2, 2, trim);
+  rect(ctx, signX + signWidth - 5, signY + 6, 2, 2, trim);
   ctx.fillStyle = trim;
   ctx.textAlign = 'center';
-  ctx.font = 'bold 9px monospace';
+  ctx.font = 'bold 10px monospace';
   ctx.textBaseline = 'middle';
-  ctx.fillText(wide ? 'DRILL SHED' : 'RUSTWATER', x + w / 2, signY + 7);
-
-  const chimney = Math.floor(x + w * .78);
-  rect(ctx, chimney, roofTop - 15, 7, 16, '#49483c');
-  rect(ctx, chimney + 1, roofTop - 14, 3, 14, '#7b6e54');
-  rect(ctx, chimney - 1, roofTop - 16, 9, 3, '#424238');
+  ctx.fillText(shop.name.toUpperCase(), x + w / 2, signY + 8, signWidth - 14);
 }
 
 function drawSurfaceSign(ctx, world, clock) {
@@ -641,15 +677,17 @@ export class Renderer {
     ctx.translate(-camera.x, -camera.y);
     if (camera.y < surfaceY + 42) {
       drawSurfaceProps(ctx, game.world, bounds.left, bounds.right);
-      const buildings = game.towns ?? [];
-      for (let i = 0; i < buildings.length - 1; i++) {
-        const a = buildings[i];
-        const b = buildings[i + 1];
-        if (a.x + a.w > bounds.left - 100 && b.x < bounds.right + 100 && b.x - a.x < 260) drawPowerline(ctx, a, b);
+      const shops = game.towns ?? [];
+      const nearby = game.nearbyShop;
+      for (let i = 0; i < shops.length - 1; i++) {
+        const a = shops[i];
+        const b = shops[i + 1];
+        const gap = b.x - (a.x + a.w);
+        if (a.district === b.district && gap > 0 && gap < 120 && a.x + a.w > bounds.left - 100 && b.x < bounds.right + 100) drawPowerline(ctx, a, b);
       }
-      for (const building of buildings) {
-        if (building.x + building.w < bounds.left - 20 || building.x > bounds.right + 20) continue;
-        drawBuilding(ctx, building);
+      for (const shop of shops) {
+        if (!SHOP_COLORS.rustwater[shop.type] || shop.x + shop.w < bounds.left - 20 || shop.x > bounds.right + 20) continue;
+        drawShop(ctx, shop, nearby?.id === shop.id);
       }
       if (bounds.left < 188 && bounds.right > 26) drawSurfaceSign(ctx, game.world, clock);
     }

@@ -1,13 +1,23 @@
+import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
 
-export const SAVE_VERSION = 2;
-export const GAME_VERSION = '0.2.0';
+export const SAVE_VERSION = 3;
+export const GAME_VERSION = '0.3.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
 const LEGACY_KEY = 'terraforge.frontier.v1';
 const OBJECT_STORE = 'worlds';
-const RECORDS = ['active', 'rolling', 'displaced', 'migration'];
+const MIGRATIONS = { 1: 'migration', 2: 'migration-v2' };
+const MIGRATION_RECORDS = Object.values(MIGRATIONS);
+const BACKUPS = {
+  rolling: ['rolling'],
+  displaced: ['displaced'],
+  migration: ['migration-v2', 'migration'],
+  'migration-v1': ['migration'],
+  'migration-v2': ['migration-v2'],
+};
+const RECORDS = ['active', 'rolling', 'displaced', ...MIGRATION_RECORDS];
 const INSTALLATION_PATH = new URL('../', import.meta.url).pathname;
 const CONTROLS = ['auto', 'pc', 'mobile'];
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
@@ -107,7 +117,6 @@ function validateFields(input, legacy) {
   if (!CONTROLS.includes(controls)) invalid('control mode');
   if (typeof sound !== 'boolean') invalid('sound setting');
   return {
-    version: SAVE_VERSION,
     gameVersion,
     worldGenerationVersion: worldVersion,
     world: {
@@ -135,6 +144,36 @@ function validateFields(input, legacy) {
   };
 }
 
+function validateCurrent(input) {
+  const { credits, equippedPick, ownedPicks } = input;
+  if (!Array.isArray(ownedPicks) || !ownedPicks.includes('tool') || !ownedPicks.includes(equippedPick)) {
+    invalid('owned picks');
+  }
+  const unique = new Set(ownedPicks);
+  if (unique.size !== ownedPicks.length || [...unique].some(id => typeof id !== 'string' || !own(PICKS, id))) invalid('owned picks');
+
+  const core = validateFields(input, false);
+  return {
+    version: SAVE_VERSION,
+    ...core,
+    credits: count(credits, 'credits'),
+    equippedPick,
+    ownedPicks: [...ownedPicks],
+    stats: { ...core.stats, sold: count(input.stats.sold, 'sold-sample count') },
+  };
+}
+
+function migrate(core) {
+  return validateCurrent({
+    ...core,
+    gameVersion: GAME_VERSION,
+    credits: 0,
+    equippedPick: 'tool',
+    ownedPicks: ['tool'],
+    stats: { ...core.stats, sold: 0 },
+  });
+}
+
 function saveVersion(value) {
   const save = record(value, 'data');
   if (!Number.isSafeInteger(save.version) || save.version < 1) invalid('save format version');
@@ -145,8 +184,23 @@ function saveVersion(value) {
 }
 
 export function validateSave(value) {
-  if (saveVersion(value) === SAVE_VERSION) return validateFields(value, false);
-  return validateFields(validateFields(value, true), false);
+  const version = saveVersion(value);
+  if (version === SAVE_VERSION) return validateCurrent(value);
+  return migrate(validateFields(value, version === 1));
+}
+
+function migrationBackup(raw, records) {
+  const key = MIGRATIONS[raw.version];
+  return key && records[key] === undefined ? { [key]: raw } : {};
+}
+
+function backupKeys(kind) {
+  if (!own(BACKUPS, kind)) invalid('backup type');
+  return BACKUPS[kind];
+}
+
+function findBackup(keys, records) {
+  return keys.map(key => records[key]).find(value => value !== undefined);
 }
 
 function parse(text) {
@@ -325,16 +379,17 @@ export class SaveStore {
   }
 
   load() {
-    return this.serial(() => this.run(['active', 'migration'], (records, transferred) => {
+    return this.serial(() => this.run(['active', ...MIGRATION_RECORDS], (records, transferred) => {
       if (records.active === undefined) return { value: null };
-      if (saveVersion(records.active) === SAVE_VERSION) {
-        const value = validateFields(records.active, false);
+      const version = saveVersion(records.active);
+      if (version === SAVE_VERSION) {
+        const value = validateCurrent(records.active);
         return { value, write: transferred ? { active: value } : undefined };
       }
-      const checked = validateFields(records.active, true);
-      const write = { migration: records.migration ?? records.active };
+      const checked = validateFields(records.active, version === 1);
+      const write = migrationBackup(records.active, records);
       try {
-        const value = validateFields(checked, false);
+        const value = migrate(checked);
         return { value, write: { ...write, active: value } };
       } catch (error) {
         return { error, write };
@@ -344,11 +399,11 @@ export class SaveStore {
 
   async save(snapshot) {
     const value = validateSave(snapshot);
-    return this.serial(() => this.run(['active', 'migration'], records => {
+    return this.serial(() => this.run(['active', ...MIGRATION_RECORDS], records => {
       const write = { active: value };
       if (records.active !== undefined) {
         write.rolling = validateSave(records.active);
-        if (records.active.version !== SAVE_VERSION) write.migration = records.migration ?? records.active;
+        Object.assign(write, migrationBackup(records.active, records));
       }
       return { value, write };
     }));
@@ -363,11 +418,10 @@ export class SaveStore {
       const raw = typeof input === 'string' ? parse(input.replace(/^\uFEFF/, '')) : input;
       const value = validateSave(raw);
       const live = current === undefined ? undefined : validateSave(current);
-      return this.run(['active', 'migration'], records => {
-        const write = { active: value };
+      return this.run(['active', ...MIGRATION_RECORDS], records => {
+        const write = { active: value, ...migrationBackup(raw, records) };
         const displaced = live ?? records.active;
         if (displaced !== undefined) write.displaced = displaced;
-        if (raw.version !== SAVE_VERSION && records.migration === undefined) write.migration = raw;
         return { value, write };
       }, { recover: true });
     });
@@ -375,19 +429,23 @@ export class SaveStore {
 
   backup(kind = 'rolling') {
     return this.serial(() => {
-      if (kind !== 'rolling' && kind !== 'displaced' && kind !== 'migration') invalid('backup type');
-      return this.run(['active', kind], records => ({ value: records[kind] === undefined ? null : validateSave(records[kind]) }));
+      const keys = backupKeys(kind);
+      return this.run(['active', ...keys], records => {
+        const raw = findBackup(keys, records);
+        return { value: raw === undefined ? null : validateSave(raw) };
+      });
     });
   }
 
   restoreBackup(kind = 'rolling', { current } = {}) {
     return this.serial(() => {
-      if (kind !== 'rolling' && kind !== 'displaced' && kind !== 'migration') invalid('backup type');
+      const keys = backupKeys(kind);
       const live = current === undefined ? undefined : validateSave(current);
-      return this.run(['active', kind], records => {
-        if (records[kind] === undefined) return { value: null };
-        const value = validateSave(records[kind]);
-        const write = { active: value };
+      return this.run([...new Set(['active', ...keys, ...MIGRATION_RECORDS])], records => {
+        const raw = findBackup(keys, records);
+        if (raw === undefined) return { value: null };
+        const value = validateSave(raw);
+        const write = { active: value, ...migrationBackup(raw, records) };
         const displaced = live ?? records.active;
         if (displaced !== undefined) write.displaced = displaced;
         return { value, write };

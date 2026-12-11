@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createPlayer } from '../js/player.js';
+import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quotePurchase, quoteSale, unitPrice } from '../js/town.js';
+import { MAT, MATERIALS, TILE, World } from '../js/world.js';
+
+const [supply, exchange, forge, assay] = SHOPS;
+
+test('all shops have approachable surface doors in their own districts', () => {
+  const world = new World('TF-0248');
+  for (const shop of SHOPS) {
+    const tx = Math.floor(shop.doorX / TILE);
+    assert.equal(world.surfaceY(tx) * TILE, shop.y + shop.h);
+    assert.equal(districtAt(shop.doorX), shop.district);
+    assert.equal(pavedTile(tx, 0), true);
+    assert.equal(pavedTile(tx, 2), false);
+    assert.equal(nearbyShop(createPlayer({ x: shop.doorX - 7, y: -34 })), shop);
+    assert.equal(nearbyShop(createPlayer({ x: shop.doorX - 7, y: 30 })), null);
+  }
+  assert.equal(nearbyShop(createPlayer()), null);
+  assert.equal(nearbyShop(createPlayer({ x: exchange.doorX - 65 })), null);
+  assert.equal(districtAt(-850), 'The Backcountry');
+});
+
+test('exchanges quote raw materials, retain other inventory, and pay exact totals', () => {
+  const inventory = Object.freeze({ copper: 4, coal: 2, ladder: 3, iron_pick: 1 });
+  const copper = MATERIALS[MAT.COPPER].value;
+  const coal = MATERIALS[MAT.COAL].value;
+  assert.equal(unitPrice(exchange, 'copper'), copper);
+  assert.equal(unitPrice(assay, 'copper'), copper);
+  assert.equal(unitPrice(supply, 'copper'), 0);
+  assert.equal(unitPrice(exchange, 'ladder'), 0);
+
+  const firstSale = quoteSale(exchange, inventory, 0, 'copper', 3);
+  assert.equal(firstSale.ok, true);
+  assert.equal(firstSale.earned, 3 * copper);
+  assert.equal(firstSale.credits, 3 * copper);
+  assert.equal(firstSale.count, 3);
+  assert.deepEqual(firstSale.sales, [{ key: 'copper', name: 'Copper ore', count: 3, value: copper, earned: 3 * copper }]);
+  assert.deepEqual(firstSale.inventory, { copper: 1, coal: 2, ladder: 3, iron_pick: 1 });
+  assert.equal(inventory.copper, 4);
+
+  const remaining = quoteSale(assay, firstSale.inventory, firstSale.credits);
+  assert.equal(remaining.ok, true);
+  assert.equal(remaining.credits, 4 * copper + 2 * coal);
+  assert.deepEqual(remaining.inventory, { ladder: 3, iron_pick: 1 });
+  assert.equal(quoteSale(exchange, remaining.inventory, remaining.credits).ok, false);
+  assert.equal(quoteSale(supply, inventory, 0).ok, false);
+  assert.equal(quoteSale(exchange, inventory, 0, 'copper', 5).ok, false);
+  assert.equal(quoteSale(exchange, inventory, 0, 'copper', 0).ok, false);
+  assert.equal(quoteSale(exchange, inventory, 0, 'copper', 1.5).ok, false);
+  assert.equal(quoteSale(exchange, inventory, 0, 'iron_pick').ok, false);
+  assert.equal(quoteSale(exchange, inventory, Number.MAX_SAFE_INTEGER).ok, false);
+});
+
+test('mined copper funds an iron pick and Highland stocks the steel upgrade', () => {
+  const owned = Object.freeze([FIELD_PICK.id]);
+  assert.equal(quotePurchase(supply, 'iron_pick', 0, owned).ok, false);
+  assert.equal(quotePurchase(exchange, 'iron_pick', 99, owned).ok, false);
+  assert.equal(quotePurchase({ ...supply, picks: ['steel_pick'] }, 'steel_pick', 999, owned).ok, false);
+  const sale = quoteSale(exchange, { copper: 3 }, 0);
+  const iron = quotePurchase(supply, 'iron_pick', sale.credits, owned);
+  assert.equal(iron.ok, true);
+  assert.equal(iron.item, PICKS.iron_pick);
+  assert.equal(iron.credits, sale.credits - PICKS.iron_pick.cost);
+  assert.deepEqual(iron.ownedPicks, ['tool', 'iron_pick']);
+  assert.deepEqual(owned, ['tool']);
+  assert.equal(quotePurchase(supply, 'iron_pick', 999, iron.ownedPicks).ok, false);
+
+  const steel = quotePurchase(forge, 'steel_pick', PICKS.steel_pick.cost, iron.ownedPicks);
+  assert.equal(steel.ok, true);
+  assert.equal(steel.credits, 0);
+  assert.deepEqual(steel.ownedPicks, ['tool', 'iron_pick', 'steel_pick']);
+  for (const property of ['speed', 'hardness', 'reach']) {
+    assert.ok(FIELD_PICK[property] < iron.item[property] && iron.item[property] < steel.item[property]);
+  }
+});
