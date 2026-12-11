@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../js/game.js';
+import { MAT, TILE } from '../js/world.js';
+
+const idle = { x: 0, y: 0, mine: false, run: false };
+function advance(game, frames, input = idle) {
+  for (let frame = 0; frame < frames; frame++) game.update(1 / 120, input);
+}
+
+test('the miner runs, jumps and lands on the surface', () => {
+  const game = new Game();
+  advance(game, 4);
+  assert.equal(game.player.grounded, true);
+  game.update(1 / 120, { ...idle, x: 1, jumpPressed: true });
+  advance(game, 24, { ...idle, x: 1 });
+  assert.ok(game.player.x > 115);
+  assert.ok(game.player.y < -65);
+  advance(game, 100);
+  assert.equal(game.player.y + game.player.height, 0);
+});
+
+test('the starter ladder supports controlled descent and return to the surface', () => {
+  const game = new Game();
+  game.player.x = 53;
+  advance(game, 140, { ...idle, y: 1 });
+  assert.ok(game.depth >= 4);
+  assert.equal(game.player.climbing, true);
+  const before = game.player.y;
+  advance(game, 30);
+  assert.equal(game.player.y, before);
+  advance(game, 155, { ...idle, y: -1 });
+  assert.ok(game.player.y + game.player.height < 0);
+});
+
+test('starter mining is gradual, grants one sample, and cannot reach through ground', () => {
+  const game = new Game();
+  const target = { x: 4.5 * TILE, y: 0.5 * TILE };
+  game.setTarget(target.x, target.y + TILE);
+  advance(game, 150, { ...idle, mine: true });
+  assert.equal(game.stats.mined, 0);
+  game.setTarget(target.x, target.y);
+  advance(game, 12, { ...idle, mine: true });
+  assert.ok(game.mining.progress > 0 && game.mining.progress < 1);
+  assert.notEqual(game.world.get(4, 0), MAT.AIR);
+  advance(game, 130, { ...idle, mine: true });
+  assert.equal(game.world.get(4, 0), MAT.AIR);
+  assert.equal(game.stats.mined, 1);
+  assert.equal(game.sampleCount, 1);
+  assert.ok(game.particles.length <= 150);
+});
+
+test('hardness and reach gates preserve blocks and sample counts', () => {
+  const game = new Game();
+  game.world.set(4, 0, MAT.GRANITE);
+  game.setTarget(4.5 * TILE, 0.5 * TILE);
+  advance(game, 260, { ...idle, mine: true });
+  assert.equal(game.world.get(4, 0), MAT.GRANITE);
+  assert.equal(game.sampleCount, 0);
+  assert.match(game.noticeText, /granite/);
+  game.setTarget(10.5 * TILE, 0.5 * TILE);
+  advance(game, 260, { ...idle, mine: true });
+  assert.notEqual(game.world.get(10, 0), MAT.AIR);
+  assert.equal(game.sampleCount, 0);
+});
+
+test('excavation, player position and sample stacks survive reload', () => {
+  const game = new Game();
+  game.setTarget(4.5 * TILE, 0.5 * TILE);
+  advance(game, 120, { ...idle, mine: true });
+  const copy = new Game(JSON.parse(JSON.stringify(game.snapshot())));
+  assert.equal(copy.world.get(4, 0), MAT.AIR);
+  assert.equal(copy.sampleCount, 1);
+  assert.equal(copy.player.x, game.player.x);
+  assert.equal(copy.player.y, game.player.y);
+  assert.equal(copy.stats.mined, 1);
+  assert.equal(copy.stats.deepest, game.stats.deepest);
+  assert.equal(copy.time, 0);
+});
+
+test('recovering from a shaft restores the miner and leaves some samples behind', () => {
+  const game = new Game();
+  game.player.x = 53;
+  advance(game, 185, { ...idle, y: 1 });
+  game.inventory.copper = 8;
+  assert.equal(game.rescue(), true);
+  assert.equal(game.player.x, 100);
+  assert.equal(game.sampleCount, 6);
+  assert.equal(game.rescue(), false);
+});

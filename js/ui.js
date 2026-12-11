@@ -1,0 +1,298 @@
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const controlsMatch = '(pointer: coarse)';
+const heldKeys = ['left', 'right', 'up', 'down', 'jump', 'mine'];
+const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+function element(tag, className, value) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (value !== undefined) node.textContent = value;
+  return node;
+}
+
+function icon(name, fallback) {
+  const iconName = document.getElementById(`icon-${name}`) ? name : fallback;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  const use = document.createElementNS(SVG_NS, 'use');
+  svg.setAttribute('class', 'glyph');
+  svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', `#icon-${iconName}`);
+  svg.append(use);
+  return svg;
+}
+
+function text(node, value) {
+  const next = String(value ?? '');
+  if (node.textContent !== next) node.textContent = next;
+}
+
+function setColor(node, color) {
+  if (color) node.style.color = color;
+}
+
+function publish(action, value) {
+  document.dispatchEvent(new CustomEvent('terra-action', { detail: { action, value } }));
+}
+
+export class UI {
+  constructor() {
+    this.shell = document.getElementById('game-shell');
+    this.canvas = document.getElementById('game-canvas');
+    this.layer = document.getElementById('dialog-layer');
+    this.container = this.layer.querySelector('.game-dialog');
+    this.elements = Object.fromEntries([
+      'hud-samples', 'hud-depth', 'hud-location', 'hud-area', 'hud-status', 'hud-tool',
+      'hud-seed', 'pause-icon', 'context-hint', 'hint-key', 'hint-text', 'notice', 'hotbar',
+      'objective-title', 'objective-description', 'objective-progress', 'progress-track', 'progress-fill',
+      'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-content', 'dialog-actions',
+      'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
+    ].map((id) => [id, document.getElementById(id)]));
+    this.held = Object.fromEntries(heldKeys.map((key) => [key, false]));
+    this.pointers = new Map();
+    this.controlMode = '';
+    this.pauseButton = this.shell.querySelector('[data-action="pause"]');
+    this.media = window.matchMedia(controlsMatch);
+
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-action]');
+      if (button && !button.disabled) publish(button.dataset.action, button.dataset.value);
+    });
+    document.addEventListener('contextmenu', (event) => {
+      if (this.shell.contains(event.target) && this.controlMode === 'mobile') event.preventDefault();
+    });
+    this.shell.querySelectorAll('[data-hold]').forEach((button) => {
+      button.addEventListener('pointerdown', (event) => this.startHold(event, button));
+      button.addEventListener('lostpointercapture', (event) => this.endHold(event.pointerId));
+    });
+    document.addEventListener('pointerup', (event) => this.endHold(event.pointerId));
+    document.addEventListener('pointercancel', (event) => this.endHold(event.pointerId));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.resetHeld();
+    });
+    window.addEventListener('blur', () => this.resetHeld());
+    this.layer.addEventListener('keydown', (event) => this.keepFocus(event));
+  }
+
+  get isOpen() {
+    return !this.layer.hidden;
+  }
+
+  startHold(event, button) {
+    if (this.isOpen || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    event.preventDefault();
+    const key = button.dataset.hold;
+    this.pointers.set(event.pointerId, button);
+    this.held[key] = true;
+    button.classList.add('is-held');
+    button.setPointerCapture?.(event.pointerId);
+  }
+
+  endHold(pointerId) {
+    const button = this.pointers.get(pointerId);
+    if (!button) return;
+    this.pointers.delete(pointerId);
+    if (![...this.pointers.values()].includes(button)) {
+      this.held[button.dataset.hold] = false;
+      button.classList.remove('is-held');
+    }
+  }
+
+  resetHeld() {
+    for (const [pointerId, button] of this.pointers) {
+      if (button.hasPointerCapture?.(pointerId)) button.releasePointerCapture(pointerId);
+      this.endHold(pointerId);
+    }
+  }
+
+  render(state = {}) {
+    const els = this.elements;
+    const controlMode = state.controls === 'pc' || state.controls === 'mobile'
+      ? state.controls
+      : this.media.matches ? 'mobile' : 'pc';
+    if (this.controlMode !== controlMode) {
+      this.resetHeld();
+      this.controlMode = controlMode;
+      this.shell.dataset.controls = controlMode;
+    }
+
+    if (state.depth !== undefined) text(els['hud-depth'], typeof state.depth === 'number' ? `${numberFormat.format(state.depth)} m` : state.depth);
+    if (state.samples !== undefined) text(els['hud-samples'], numberFormat.format(state.samples));
+    if (state.seed !== undefined) text(els['hud-seed'], state.seed);
+    if (state.location !== undefined) text(els['hud-location'], state.location);
+    if (state.tool !== undefined) text(els['hud-tool'], state.tool);
+    if (state.status !== undefined) text(els['hud-status'], state.status);
+    if (state.area !== undefined || state.depth !== undefined) text(els['hud-area'], state.area ?? (Number(state.depth) > 0 ? 'Underground' : 'Surface'));
+
+    const paused = Boolean(state.paused);
+    if (this.paused !== paused) {
+      this.paused = paused;
+      const pauseLabel = paused ? 'Resume' : 'Pause';
+      this.pauseButton.setAttribute('aria-label', pauseLabel);
+      this.pauseButton.title = `${pauseLabel} (Esc)`;
+      els['pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
+    }
+    this.renderHint(state.hint);
+    if (state.objective) this.renderObjective(state.objective);
+    if (state.resources) this.renderResources(state.resources);
+    if (state.hotbar) this.renderHotbar(state.hotbar, state.selected);
+  }
+
+  renderHint(hint) {
+    const els = this.elements;
+    const label = typeof hint === 'object' && hint !== null ? hint.text : hint;
+    const key = typeof hint === 'object' && hint !== null ? hint.key : undefined;
+    els['context-hint'].hidden = !label;
+    els['hint-key'].hidden = !key;
+    text(els['hint-key'], key);
+    text(els['hint-text'], label);
+  }
+
+  renderObjective({ title, description, progress, max }) {
+    const els = this.elements;
+    text(els['objective-title'], title);
+    text(els['objective-description'], description);
+    text(els['mobile-objective-title'], title);
+    text(els['mobile-objective-description'], description);
+    const measurable = Number.isFinite(progress) && max > 0;
+    els['objective-progress'].hidden = !measurable;
+    els['mobile-objective-count'].hidden = !measurable;
+    els['mobile-objective'].hidden = !title;
+    if (!measurable) return;
+    const amount = Math.max(0, Math.min(progress, max));
+    const value = `${amount} / ${max}`;
+    els['progress-fill'].style.width = `${100 * amount / max}%`;
+    els['progress-track'].setAttribute('aria-valuenow', amount);
+    els['progress-track'].setAttribute('aria-valuemax', max);
+    text(els['progress-count'], value);
+    text(els['mobile-objective-count'], value);
+  }
+
+  renderResources(resources) {
+    const visible = resources.slice(0, 5);
+    const fingerprint = JSON.stringify(visible);
+    if (this.resourceFingerprint === fingerprint) return;
+    this.resourceFingerprint = fingerprint;
+    const list = this.elements['resource-list'];
+    if (!visible.length) {
+      list.replaceChildren(element('p', 'empty-resource', 'Mine a deposit to fill your pack.'));
+      return;
+    }
+    list.replaceChildren(...visible.map((resource) => {
+      const row = element('div', 'resource-row');
+      const mark = icon(resource.icon, 'ore');
+      setColor(mark, resource.color);
+      row.append(mark, element('span', null, resource.name), element('strong', null, resource.count));
+      return row;
+    }));
+  }
+
+  renderHotbar(hotbar, selected = 0) {
+    const fingerprint = JSON.stringify([hotbar, selected]);
+    if (this.hotbarFingerprint === fingerprint) return;
+    this.hotbarFingerprint = fingerprint;
+    const slots = [];
+    const canSwitch = hotbar.filter(Boolean).length > 1;
+    hotbar.forEach((item, index) => {
+      if (!item) return;
+      const slot = element(canSwitch ? 'button' : 'div', 'hotbar-slot');
+      slot.dataset.equipped = index === selected;
+      if (canSwitch) {
+        slot.type = 'button';
+        slot.setAttribute('aria-label', item.label);
+        slot.setAttribute('aria-pressed', String(index === selected));
+        slot.addEventListener('click', () => publish('hotbar', index));
+      } else {
+        slot.setAttribute('role', 'img');
+        slot.setAttribute('aria-label', item.label);
+      }
+      slot.title = item.label;
+      const glyph = icon(item.icon ?? item.id, 'pick');
+      setColor(glyph, item.color);
+      slot.append(glyph);
+      if (item.count !== undefined) slot.append(element('span', 'hotbar-count', item.count));
+      slots.push(slot);
+    });
+    this.elements.hotbar.replaceChildren(...slots);
+  }
+
+  notice(message) {
+    const node = this.elements.notice;
+    clearTimeout(this.noticeTimeout);
+    text(node, message);
+    node.hidden = !message;
+    if (message) this.noticeTimeout = setTimeout(() => { node.hidden = true; }, 3200);
+  }
+
+  dialog({ title, subtitle, body, items = [], actions = [] }) {
+    const els = this.elements;
+    const opening = !this.isOpen;
+    if (opening) {
+      this.previousFocus = document.activeElement;
+      this.resetHeld();
+    }
+    text(els['dialog-title'], title);
+    text(els['dialog-subtitle'], subtitle);
+    const bodyParagraphs = (Array.isArray(body) ? body : [body]).filter(Boolean).map((paragraph) => element('p', null, paragraph));
+    const content = [...bodyParagraphs];
+    if (items.length) {
+      const list = element('div', 'dialog-list');
+      list.append(...items.map((item) => this.dialogItem(item)));
+      content.push(list);
+    }
+    els['dialog-content'].replaceChildren(...content);
+    els['dialog-actions'].replaceChildren(...actions.map((action) => this.dialogButton(action)));
+    this.layer.hidden = false;
+    this.shell.inert = true;
+    if (opening) this.container.focus();
+  }
+
+  dialogItem(item) {
+    const row = element('div', 'dialog-item');
+    const info = element('div', 'dialog-item-info');
+    info.append(element('h3', null, item.name ?? item.label));
+    if (item.description) info.append(element('p', null, item.description));
+    if (item.icon || item.color) {
+      const glyph = icon(item.icon, 'ore');
+      setColor(glyph, item.color);
+      row.append(glyph);
+    }
+    row.append(info);
+    if (item.meta !== undefined) row.append(element('div', 'dialog-item-meta', item.meta));
+    if (item.actions?.length) {
+      const actions = element('div', 'dialog-item-actions');
+      actions.append(...item.actions.map((action) => this.dialogButton(action)));
+      row.append(actions);
+    }
+    return row;
+  }
+
+  dialogButton({ label, action, value, disabled = false, primary = false }) {
+    const node = element('button', primary ? 'dialog-button primary' : 'dialog-button', label);
+    node.type = 'button';
+    node.disabled = disabled;
+    node.addEventListener('click', () => publish(action, value));
+    return node;
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    this.layer.hidden = true;
+    this.shell.inert = false;
+    this.previousFocus?.focus?.({ preventScroll: true });
+    this.previousFocus = null;
+  }
+
+  keepFocus(event) {
+    if (event.key !== 'Tab') return;
+    const focusable = [...this.container.querySelectorAll('button:not(:disabled)')];
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === this.container)) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+}

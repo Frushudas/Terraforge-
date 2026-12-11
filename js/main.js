@@ -1,0 +1,478 @@
+import { FIELD_PICK, Game, START_SEED } from './game.js';
+import { Renderer } from './render.js';
+import { SaveStore } from './save.js';
+import { UI } from './ui.js';
+
+const STEP = 1 / 120;
+const AUTOSAVE_INTERVAL = 6_000;
+const MOVEMENT_KEYS = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight',
+  'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight']);
+const CHANGE_CONTROL = [ ['auto', 'Automatic'], ['pc', 'Keyboard & mouse'], ['mobile', 'Touch'] ];
+const ui = new UI();
+const renderer = new Renderer(ui.canvas);
+const store = new SaveStore();
+const keys = new Set();
+const targetPointer = { x: 0, y: 0, known: false, anchored: false, touch: null, mouse: null };
+const importer = document.createElement('input');
+importer.type = 'file';
+importer.accept = '.json,application/json';
+importer.hidden = true;
+document.body.append(importer);
+
+let game;
+let panel = null;
+let active = !document.hidden;
+let loadFailure = '';
+let saveState = 'Local save';
+let lastSnapshot = '';
+let lastFrame = 0;
+let lastHUD = 0;
+let lastSave = 0;
+let jumpHeld = false;
+let jumpQueued = false;
+let accumulator = 0;
+let dirtyFrame = true;
+let changingWorld = false;
+
+function clearInput() {
+  keys.clear();
+  jumpHeld = false;
+  jumpQueued = false;
+  targetPointer.mouse = null;
+  targetPointer.touch = null;
+  ui.resetHeld();
+}
+
+function useGame(next) {
+  game = next;
+  game.onNotice = message => ui.notice(message);
+  targetPointer.known = false;
+  clearInput();
+  dirtyFrame = true;
+  renderHUD();
+  game.follow(0, renderer.width, renderer.height, ui.controlMode === 'mobile');
+}
+
+function renderHUD() {
+  const nearbyLadder = Math.abs(game.player.x + game.player.width / 2 - 60) < 33 && game.depth < 11;
+  ui.render({
+    depth: game.depth,
+    samples: game.sampleCount,
+    seed: game.world.seed,
+    location: game.location,
+    area: game.area,
+    tool: FIELD_PICK.name,
+    objective: game.objective(),
+    resources: game.resources(),
+    hotbar: [{ id: FIELD_PICK.id, label: FIELD_PICK.name, icon: 'pick' }],
+    selected: 0,
+    controls: game.settings.controls,
+    status: saveState,
+    paused: Boolean(panel),
+    hint: nearbyLadder ? {
+      key: ui.controlMode === 'mobile' ? '↑ ↓' : 'W / S', text: 'Shaft ladder',
+    } : undefined,
+  });
+}
+
+async function saveField(quiet = false, force = false) {
+  if (!game || loadFailure || changingWorld) return false;
+  const snapshot = game.snapshot();
+  const fingerprint = JSON.stringify(snapshot);
+  if (!force && fingerprint === lastSnapshot) return true;
+  try {
+    await store.save(snapshot);
+    lastSnapshot = fingerprint;
+    saveState = 'Saved on this device';
+    if (!quiet) ui.notice('World saved.');
+    return true;
+  } catch (error) {
+    saveState = 'Save unavailable';
+    if (!quiet) ui.notice(error.message || 'The world could not be saved.');
+    return false;
+  } finally {
+    renderHUD();
+  }
+}
+
+function button(label, action, options = {}) { return { label, action, ...options }; }
+function done(label = 'Continue') { return button(label, 'close', { primary: true }); }
+
+function panelSpec(kind) {
+  if (kind === 'inventory') {
+    const resources = game.resources().sort((a, b) => b.count - a.count);
+    return {
+      title: 'Inventory', subtitle: `${game.sampleCount} samples`,
+      items: [{ name: FIELD_PICK.name, description: 'Works loose ground, soft stone, coal and copper.', icon: 'pick', meta: 'Equipped' },
+        ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
+      actions: [done('Back to world')],
+    };
+  }
+  if (kind === 'settings') {
+    const percent = Math.round(game.settings.volume * 100);
+    return {
+      title: 'Settings', subtitle: 'Controls and audio',
+      items: [
+        { name: 'Input layout', description: 'Switch the on-screen controls for your device.',
+          actions: CHANGE_CONTROL.map(([value, label]) => button(label, 'control-mode', { value, primary: game.settings.controls === value })) },
+        { name: 'Sound effects', meta: game.settings.sound ? `${percent}%` : 'Muted',
+          actions: [button(game.settings.sound ? 'Mute' : 'Unmute', 'sound'), ...[0.25, 0.65, 1]
+            .map(value => button(`${Math.round(value * 100)}%`, 'volume', { value, primary: game.settings.sound && value === game.settings.volume }))] },
+      ],
+      actions: [done()],
+    };
+  }
+  if (kind === 'rescue') {
+    return {
+      title: 'Return to surface', subtitle: game.location,
+      body: 'Emergency recovery returns you to Rustwater and leaves a quarter of each sample stack behind, rounded up.',
+      actions: [button('Cancel', 'pause-menu'), button('Return to surface', 'rescue-confirm', { primary: true })],
+    };
+  }
+  if (kind === 'new-world') {
+    return {
+      title: 'New World', subtitle: 'Replace active world',
+      body: 'The current world is kept as a local backup. Export a save if you want to keep a separate copy.',
+      actions: [button('Cancel', loadFailure ? 'load-recovery' : 'pause-menu'), button('Start New World', 'new-confirm', { primary: true })],
+    };
+  }
+  if (kind === 'load-recovery') {
+    return {
+      title: 'Recover a save', subtitle: 'Loading interrupted', body: loadFailure,
+      actions: [button('Restore Backup', 'backup'), button('Import Save', 'import'), button('New World', 'new-world')],
+    };
+  }
+  return {
+    title: 'Paused', subtitle: game.location,
+    items: [
+      { name: 'World save', description: saveState,
+        actions: [button('Save', 'save'), button('Export Save', 'export'), button('Import Save', 'import'), button('Restore Backup', 'backup')] },
+      { name: 'Emergency recovery', description: game.rescueWait ? `Available in ${Math.ceil(game.rescueWait / 60)} min of play.`
+        : 'Call for extraction when you are stuck underground.',
+        actions: [button('Return to surface', 'rescue', { disabled: game.depth < 2 || game.rescueWait > 0 })] },
+    ],
+    actions: [button('New World', 'new-world'), button('Settings', 'settings'), done()],
+  };
+}
+
+function openPanel(kind) {
+  panel = loadFailure && !['load-recovery', 'new-world'].includes(kind) ? 'load-recovery' : kind;
+  clearInput();
+  game.player.mining = false;
+  accumulator = 0;
+  dirtyFrame = true;
+  ui.dialog(panelSpec(panel));
+  renderHUD();
+}
+
+function closePanel() {
+  if (loadFailure) {
+    openPanel('load-recovery');
+    return;
+  }
+  panel = null;
+  clearInput();
+  accumulator = 0;
+  ui.close();
+  renderHUD();
+  dirtyFrame = true;
+}
+
+function explainFailure(error) {
+  const message = error?.message || 'The requested save operation failed.';
+  ui.dialog({ title: 'Save operation', subtitle: 'World save', body: message,
+    actions: [button('Back', loadFailure ? 'load-recovery' : 'pause-menu', { primary: true })] });
+}
+
+async function exportSave() {
+  try {
+    const { filename, text } = await store.export(game.snapshot());
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  } catch (error) {
+    explainFailure(error);
+  }
+}
+
+async function replaceWorld(operation) {
+  if (changingWorld) return;
+  changingWorld = true;
+  try {
+    const snapshot = await operation();
+    if (!snapshot) throw new Error('No backup is available.');
+    useGame(new Game(snapshot));
+    lastSnapshot = JSON.stringify(game.snapshot());
+    saveState = 'Saved on this device';
+    loadFailure = '';
+    closePanel();
+    ui.notice('World loaded.');
+  } catch (error) {
+    explainFailure(error);
+  } finally {
+    changingWorld = false;
+  }
+}
+
+async function action({ detail: { action: command, value } }) {
+  if (!game || changingWorld) return;
+  if (command === 'close') closePanel();
+  if (command === 'pause') panel === 'pause' ? closePanel() : openPanel('pause');
+  if (command === 'pause-menu') openPanel('pause');
+  if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery'].includes(command)) openPanel(command);
+  if (command === 'hotbar' && !panel) {
+    ui.canvas.focus({ preventScroll: true });
+    game.audio.unlock();
+  }
+  if (command === 'control-mode') {
+    game.settings.controls = value;
+    targetPointer.known = false;
+    game.target = null;
+    game.camera.ready = false;
+    game.follow(0, renderer.width, renderer.height, value === 'mobile');
+    openPanel('settings');
+    void saveField(true);
+  }
+  if (command === 'sound' || command === 'volume') {
+    game.settings.sound = command === 'volume' || !game.settings.sound;
+    if (command === 'volume') game.settings.volume = Number(value);
+    game.audio.enabled = game.settings.sound;
+    game.audio.volume = game.settings.volume;
+    game.audio.unlock();
+    game.audio.confirm();
+    openPanel('settings');
+    void saveField(true);
+  }
+  if (command === 'rescue-confirm') {
+    if (game.rescue()) {
+      closePanel();
+      void saveField(true);
+    }
+  }
+  if (command === 'save') {
+    const saved = await saveField(true, true);
+    ui.dialog({ title: 'Save', subtitle: game.location, body: saved ? 'World saved on this device.' : 'The world could not be saved.',
+      actions: [button('Back', 'pause-menu'), done()] });
+  }
+  if (command === 'export') void exportSave();
+  if (command === 'import') importer.click();
+  if (command === 'backup') {
+    ui.dialog({ title: 'Restore Backup', subtitle: 'World save', body: 'Choose a saved recovery point.',
+      items: [
+        { name: 'Previous save', description: 'The world before the last save.', actions: [button('Restore', 'restore', { value: 'rolling' })] },
+        { name: 'Before replacement', description: 'The world before the last import or new world.', actions: [button('Restore', 'restore', { value: 'displaced' })] },
+        { name: 'Before migration', description: 'The original save before its schema changed.', actions: [button('Restore', 'restore', { value: 'migration' })] },
+      ], actions: [button('Cancel', loadFailure ? 'load-recovery' : 'pause-menu')] });
+  }
+  if (command === 'restore') void replaceWorld(() => store.restoreBackup(value, {
+    current: loadFailure ? undefined : game.snapshot(),
+  }));
+  if (command === 'new-confirm') {
+    const seed = `TF-${globalThis.crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase()}`;
+    void replaceWorld(() => store.import(new Game({}, seed).snapshot(), {
+      current: loadFailure ? undefined : game.snapshot(),
+    }));
+  }
+}
+
+document.addEventListener('terra-action', action);
+importer.addEventListener('change', () => {
+  const [file] = importer.files;
+  importer.value = '';
+  if (!file) return;
+  void replaceWorld(() => store.import(file, { current: loadFailure ? undefined : game.snapshot() }));
+});
+
+function held(...codes) { return codes.some(code => keys.has(code)); }
+
+function keyDown(event) {
+  if (!game || event.ctrlKey || event.metaKey || event.altKey) return;
+  const code = event.code;
+  if (code === 'Escape') {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (panel) closePanel();
+    else openPanel('pause');
+    return;
+  }
+  if (panel) return;
+  if (code === 'Tab' && !event.shiftKey) {
+    event.preventDefault();
+    if (!event.repeat) openPanel('inventory');
+    return;
+  }
+  if (!MOVEMENT_KEYS.has(code)) return;
+  event.preventDefault();
+  game.audio.unlock();
+  keys.add(code);
+  if (code === 'Space' && !event.repeat) jumpQueued = true;
+}
+
+function pointAt(event) {
+  const rect = ui.canvas.getBoundingClientRect();
+  targetPointer.x = (event.clientX - rect.left) * renderer.width / rect.width;
+  targetPointer.y = (event.clientY - rect.top) * renderer.height / rect.height;
+  targetPointer.known = true;
+  targetPointer.anchored = false;
+}
+
+function syncTarget() {
+  if (!targetPointer.known || targetPointer.anchored || !game.camera.ready) return;
+  game.setTarget(game.camera.x + targetPointer.x, game.camera.y + targetPointer.y);
+}
+
+function pointerDown(event) {
+  if (!game || panel || event.button > 0) return;
+  event.preventDefault();
+  const touch = event.pointerType === 'touch';
+  if (touch && targetPointer.touch !== null) return;
+  if (touch) targetPointer.touch = event.pointerId;
+  else targetPointer.mouse = event.pointerId;
+  pointAt(event);
+  game.audio.unlock();
+  try { ui.canvas.setPointerCapture(event.pointerId); } catch { /* The pointer may already have ended. */ }
+}
+
+function pointerMove(event) {
+  if (!game || panel) return;
+  if (event.pointerType === 'touch' && targetPointer.touch !== event.pointerId) return;
+  pointAt(event);
+}
+
+function endPointer(event) {
+  if (targetPointer.touch === event.pointerId) {
+    syncTarget();
+    targetPointer.touch = null;
+    targetPointer.anchored = true;
+  }
+  if (targetPointer.mouse === event.pointerId) targetPointer.mouse = null;
+}
+
+function inputForStep() {
+  const touch = ui.held;
+  const keyJump = held('Space') || touch.jump;
+  jumpQueued ||= keyJump && !jumpHeld;
+  jumpHeld = keyJump;
+  const input = {
+    x: Number(held('KeyD', 'ArrowRight') || touch.right) - Number(held('KeyA', 'ArrowLeft') || touch.left),
+    y: Number(held('KeyS', 'ArrowDown') || touch.down) - Number(held('KeyW', 'ArrowUp') || touch.up),
+    run: held('ShiftLeft', 'ShiftRight'),
+    mine: targetPointer.mouse !== null || touch.mine,
+    jumpPressed: jumpQueued,
+  };
+  if (input.mine || keyJump || input.x || input.y) game.audio.unlock();
+  return input;
+}
+
+document.addEventListener('keydown', keyDown);
+document.addEventListener('keyup', event => keys.delete(event.code));
+document.addEventListener('pointerdown', event => {
+  const control = event.target.closest('[data-hold]');
+  if (!control || panel) return;
+  game?.audio.unlock();
+  if (control.dataset.hold === 'jump') jumpQueued = true;
+}, { capture: true });
+ui.canvas.addEventListener('pointerdown', pointerDown);
+ui.canvas.addEventListener('pointermove', pointerMove);
+ui.canvas.addEventListener('pointerleave', event => {
+  if (event.pointerType === 'touch' || targetPointer.mouse !== null) return;
+  targetPointer.known = false;
+  if (game) game.target = null;
+});
+ui.canvas.addEventListener('lostpointercapture', endPointer);
+ui.canvas.addEventListener('contextmenu', event => event.preventDefault());
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
+
+function resize() {
+  renderer.resize();
+  if (game) {
+    game.camera.ready = false;
+    game.follow(0, renderer.width, renderer.height, ui.controlMode === 'mobile');
+  }
+  dirtyFrame = true;
+}
+
+window.addEventListener('resize', resize);
+if ('ResizeObserver' in window) new ResizeObserver(resize).observe(ui.canvas);
+
+function loseFocus() {
+  active = false;
+  clearInput();
+  accumulator = 0;
+  if (game) game.player.mining = false;
+  void saveField(true);
+}
+
+window.addEventListener('blur', loseFocus);
+window.addEventListener('focus', () => { active = !document.hidden; });
+window.addEventListener('pagehide', loseFocus);
+window.addEventListener('pageshow', () => { active = !document.hidden; });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) loseFocus();
+  else active = document.hasFocus();
+});
+
+function frame(now) {
+  const delta = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
+  lastFrame = now;
+  if (!panel && active && !document.hidden) {
+    const input = inputForStep();
+    syncTarget();
+    accumulator += delta;
+    while (accumulator >= STEP) {
+      game.update(STEP, input);
+      input.jumpPressed = false;
+      jumpQueued = false;
+      accumulator -= STEP;
+    }
+    game.follow(delta, renderer.width, renderer.height, ui.controlMode === 'mobile');
+    syncTarget();
+    dirtyFrame = true;
+  }
+  if (dirtyFrame) {
+    renderer.draw(game);
+    dirtyFrame = false;
+  }
+  if (now - lastHUD >= 120) {
+    lastHUD = now;
+    renderHUD();
+  }
+  if (now - lastSave >= AUTOSAVE_INTERVAL) {
+    lastSave = now;
+    if (!panel && active) void saveField(true);
+  }
+  requestAnimationFrame(frame);
+}
+
+async function boot() {
+  try {
+    const saved = await store.load();
+    useGame(new Game(saved, START_SEED));
+    if (saved) {
+      lastSnapshot = JSON.stringify(game.snapshot());
+      saveState = 'Saved on this device';
+    } else await saveField(true);
+  } catch (error) {
+    loadFailure = error.message || 'The local save could not be read. Import a valid save to continue.';
+    saveState = 'Recovery required';
+    useGame(new Game());
+    openPanel('load-recovery');
+  }
+  renderHUD();
+  requestAnimationFrame(frame);
+}
+
+void boot();
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register(new URL('../sw.js', import.meta.url)).catch(() => {
+      // A regular online session can still run when offline caching is unavailable.
+    });
+  });
+}

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101619">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Dig into a procedurally generated underground and collect geological specimens in Terraforge.">
+  <title>Terraforge</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="icon-mark" viewBox="0 0 32 32">
+      <path d="M16 1 29 8.5v15L16 31 3 23.5v-15L16 1Z" fill="#d1a462" stroke="#edc283" stroke-width=".65"/>
+      <path d="m16 3 11 6.5v13L16 29 5 22.5v-13L16 3Z" fill="none" stroke="#494037" stroke-width=".8"/>
+      <path d="M9 10h10l4 4v5h-2v-3l-3-3-8 9H8v-3l8-8H9Z" fill="#1c2528"/>
+      <path d="M10 8h9l5 5h-2l-4-3h-8Z" fill="#f2cb8e"/>
+    </symbol>
+    <symbol id="icon-pick" viewBox="0 0 24 24">
+      <path d="M3 19 14 8l2 2L5 22H3Z" fill="#ab743e"/><path d="m4 19 8-8 1 1-8 8H4Z" fill="#f0c37d"/>
+      <path d="M4 3h10l6 4 2 7h-3l-1-5-5-3-5-1H4Z" fill="#a2b9bc"/><path d="M4 3h10l6 4-2 1-5-3H4Z" fill="#e2e8de"/>
+    </symbol>
+    <symbol id="icon-ore" viewBox="0 0 24 24">
+      <path d="m3 13 5-8 8-2 5 6-1 9-7 4-9-4Z" fill="currentColor"/><path d="m5 13 5-6 7-2 3 5-6 4-3 6-6-3z" fill="#fff" opacity=".22"/><path d="m8 15 3-3 3 2 4-5-3 7-3 3Z" fill="#0c1617" opacity=".5"/>
+    </symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24">
+      <path d="M10 3h4l.5 2.4 2 .8 2-1.3 2.8 2.8-1.3 2 .8 2 2.2.5v4l-2.2.5-.8 2 1.3 2-2.8 2.8-2-1.3-2 .8-.5 2.2h-4l-.5-2.2-2-.8-2 1.3-2.8-2.8 1.3-2-.8-2L1 16.2v-4l2.2-.5.8-2-1.3-2 2.8-2.8 2 1.3 2-.8z" transform="translate(1 -.5) scale(.92)" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/>
+    </symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="icon-specimens" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v7l-4 8a2 2 0 0 0 1.8 3h8.4a2 2 0 0 0 1.8-3l-4-8V3m-6 13h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></symbol>
+    <symbol id="icon-depth" viewBox="0 0 24 24"><path d="M12 3v15m-4-4 4 4 4-4M5 21h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></symbol>
+    <symbol id="icon-journal" viewBox="0 0 24 24"><path d="M5 3h14v18H5Zm3 0v18m3-13h5m-5 4h5m-5 4h3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="icon-satchel" viewBox="0 0 24 24"><path d="M8 8V5h8v3m-12 0h16v12H4Zm0 5h16m-10 0v3h4v-3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="icon-controls" viewBox="0 0 24 24"><path d="M2.5 7h19v10h-19Zm3 3v1m3-1v1m3-1v1m3-1v1m3-1v1m-9 3h7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></symbol>
+    <symbol id="icon-location" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="icon-jump" viewBox="0 0 24 24"><path d="M12 18V5m-5 5 5-5 5 5M6 21h12" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  </svg>
+
+  <div class="game-shell" id="game-shell" data-controls="pc">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand" aria-label="Terraforge">
+          <svg class="brand-mark" aria-hidden="true"><use href="#icon-mark"></use></svg>
+          <div class="brand-type">
+            <h1>TERRA<span>FORGE</span></h1>
+            <p>MINING EXPEDITION</p>
+          </div>
+        </div>
+        <div class="telemetry" aria-label="World overview">
+          <div class="readout"><svg class="glyph readout-icon specimen-icon" aria-hidden="true"><use href="#icon-specimens"></use></svg><span><span class="readout-label">Specimens</span><strong id="hud-samples">0</strong></span></div>
+          <div class="readout depth-readout"><svg class="glyph readout-icon" aria-hidden="true"><use href="#icon-depth"></use></svg><span><span class="readout-label">Depth</span><strong id="hud-depth">0 <small>m</small></strong></span></div>
+        </div>
+        <div class="top-actions">
+          <button type="button" class="square-button" data-action="settings" title="Settings" aria-label="Settings"><svg class="glyph" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
+          <button type="button" class="square-button pause-button" data-action="pause" title="Pause (Esc)" aria-label="Pause"><svg class="glyph" aria-hidden="true"><use id="pause-icon" href="#icon-pause"></use></svg></button>
+        </div>
+      </div>
+    </header>
+
+    <main class="game-layout">
+      <section class="playfield" aria-label="Terraforge world">
+        <canvas id="game-canvas" aria-label="Interactive mining world, use the movement and mining controls to explore" tabindex="0"></canvas>
+        <div class="location-tag" aria-label="Current location">
+          <svg class="glyph" aria-hidden="true"><use href="#icon-location"></use></svg>
+          <div><strong id="hud-location">Rustwater Outpost</strong><span id="hud-area">Surface</span></div>
+        </div>
+        <div class="mobile-objective" id="mobile-objective" hidden><span id="mobile-objective-title"></span><strong id="mobile-objective-count"></strong><small id="mobile-objective-description"></small></div>
+        <div class="context-hint" id="context-hint" hidden><kbd id="hint-key">W / S</kbd><span id="hint-text"></span></div>
+        <div class="notice" id="notice" role="status" hidden></div>
+        <div class="touch-controls" aria-label="Touch controls">
+          <div class="touch-directions">
+            <button type="button" class="touch-up" data-hold="up" aria-label="Climb up">↑</button>
+            <button type="button" class="touch-left" data-hold="left" aria-label="Move left">←</button>
+            <button type="button" class="touch-down" data-hold="down" aria-label="Climb down">↓</button>
+            <button type="button" class="touch-right" data-hold="right" aria-label="Move right">→</button>
+          </div>
+          <div class="touch-actions">
+            <button type="button" class="touch-jump" data-hold="jump" aria-label="Jump"><svg class="glyph" aria-hidden="true"><use href="#icon-jump"></use></svg><span>Jump</span></button>
+            <button type="button" class="touch-mine" data-hold="mine" aria-label="Mine"><svg class="glyph" aria-hidden="true"><use href="#icon-pick"></use></svg><span>Mine</span></button>
+          </div>
+        </div>
+        <div class="play-coordinate" id="world-status"><span class="status-dot"></span><span id="hud-status">World saved on this device</span></div>
+      </section>
+
+      <aside class="field-panel" aria-label="Field journal and controls">
+        <section class="rail-card journal-card">
+          <h2 class="card-label"><svg class="glyph" aria-hidden="true"><use href="#icon-journal"></use></svg>Field Journal</h2>
+          <div class="journal-content">
+            <div class="objective-kicker"><span></span>Current objective</div>
+            <h3 id="objective-title">First Shift</h3>
+            <p id="objective-description">Break ground and collect your first minerals.</p>
+            <div class="objective-progress" id="objective-progress" hidden><div class="progress-track" id="progress-track" role="progressbar" aria-label="Objective progress" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><div id="progress-fill"></div></div><span id="progress-count">0 / 0</span></div>
+          </div>
+        </section>
+        <section class="rail-card manifest-card">
+          <h2 class="card-label"><svg class="glyph" aria-hidden="true"><use href="#icon-satchel"></use></svg>Resource Manifest</h2>
+          <div id="resource-list" class="resource-list"><p class="empty-resource">Mine a deposit to fill your pack.</p></div>
+          <button type="button" class="rail-link" data-action="inventory"><span>Open inventory</span><kbd>Tab</kbd><svg class="glyph" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
+        </section>
+        <section class="rail-card controls-card">
+          <h2 class="card-label"><svg class="glyph" aria-hidden="true"><use href="#icon-controls"></use></svg>On-foot Controls</h2>
+          <dl id="controls-list" class="controls-list">
+            <div><dt>Move</dt><dd><kbd>A</kbd><kbd>D</kbd></dd></div>
+            <div><dt>Jump</dt><dd><kbd>Space</kbd></dd></div>
+            <div><dt>Mine</dt><dd><kbd>Hold LMB</kbd></dd></div>
+            <div><dt>Climb</dt><dd><kbd>W</kbd><kbd>S</kbd></dd></div>
+          </dl>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="bottom-dock">
+      <div class="dock-inner">
+        <div class="equipment"><span class="dock-label">Equipped</span><strong id="hud-tool">Basic pickaxe</strong></div>
+        <div class="hotbar" id="hotbar" aria-label="Equipment hotbar"></div>
+        <div class="dock-actions">
+          <button type="button" class="square-button dock-inventory" data-action="inventory" title="Inventory (Tab)" aria-label="Inventory"><svg class="glyph" aria-hidden="true"><use href="#icon-satchel"></use></svg></button>
+        </div>
+        <div class="seed-readout" aria-label="World seed"><span class="dock-label">World seed</span><strong id="hud-seed">—</strong></div>
+      </div>
+    </footer>
+  </div>
+
+  <div class="dialog-layer" id="dialog-layer" hidden>
+    <div class="dialog-backdrop" data-action="close"></div>
+    <section class="game-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabindex="-1">
+      <header class="dialog-header">
+        <div><p id="dialog-subtitle"></p><h2 id="dialog-title"></h2></div>
+        <button type="button" class="square-button" data-action="close" aria-label="Close"><svg class="glyph" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+      </header>
+      <div class="dialog-content" id="dialog-content"></div>
+      <footer class="dialog-actions" id="dialog-actions"></footer>
+    </section>
+  </div>
+  <noscript><div class="noscript">Enable JavaScript to play Terraforge.</div></noscript>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

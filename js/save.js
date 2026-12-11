@@ -1,0 +1,403 @@
+import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
+
+export const SAVE_VERSION = 2;
+export const GAME_VERSION = '0.2.0';
+export const WORLD_GENERATION_VERSION = 1;
+export const SAVE_FILENAME = 'terraforge-save.json';
+
+const LEGACY_KEY = 'terraforge.frontier.v1';
+const OBJECT_STORE = 'worlds';
+const RECORDS = ['active', 'rolling', 'displaced', 'migration'];
+const INSTALLATION_PATH = new URL('../', import.meta.url).pathname;
+const CONTROLS = ['auto', 'pc', 'mobile'];
+const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+
+export class SaveError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'SaveError';
+    this.code = code;
+  }
+}
+
+function invalid(field) {
+  throw new SaveError('invalid-save', `The save has invalid ${field}.`);
+}
+
+function record(value, field) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field);
+  return value;
+}
+
+function count(value, field) {
+  if (!Number.isSafeInteger(value) || value < 0) invalid(field);
+  return value;
+}
+
+function range(value, minimum, maximum, field) {
+  if (!Number.isFinite(value) || value < minimum || value > maximum) invalid(field);
+  return value;
+}
+
+function date(value, field) {
+  if (value === null) return null;
+  return count(value, field);
+}
+
+function chunkEdits(value, reinforcement = false) {
+  const field = reinforcement ? 'terrain reinforcement' : 'terrain edits';
+  if (!Array.isArray(value)) invalid(field);
+  const visited = new Set();
+  return value.map(chunk => {
+    if (!Array.isArray(chunk) || chunk.length !== 2) invalid(field);
+    const [key, entries] = chunk;
+    if (typeof key !== 'string' || !/^-?\d+,-?\d+$/.test(key) || !Array.isArray(entries) || visited.has(key)) {
+      invalid(field);
+    }
+    const [cx, cy] = key.split(',').map(Number);
+    if (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cy * CHUNK_SIZE) || key !== `${cx},${cy}`) invalid(field);
+    visited.add(key);
+    const used = new Set();
+    return [key, entries.map(change => {
+      if (!Array.isArray(change) || change.length !== 2) invalid(field);
+      const [index, id] = change;
+      if (!Number.isInteger(index) || index < 0 || index >= CHUNK_SIZE ** 2 || used.has(index)) invalid(field);
+      const x = cx * CHUNK_SIZE + index % CHUNK_SIZE;
+      const y = cy * CHUNK_SIZE + Math.floor(index / CHUNK_SIZE);
+      if (x < -WORLD_HALF_WIDTH || x >= WORLD_HALF_WIDTH || y >= WORLD_DEPTH) invalid(field);
+      if (reinforcement) {
+        if (!Number.isInteger(id) || id < 1 || id > 5 || y > REINFORCEMENT_LIMIT) invalid(field);
+      } else if (!Number.isInteger(id) || id === MAT.BEDROCK || !MATERIALS[id]) invalid(field);
+      used.add(index);
+      return [index, id];
+    })];
+  });
+}
+
+function inventoryCounts(value) {
+  const entries = Object.entries(record(value, 'inventory'));
+  for (const [key, units] of entries) {
+    if (!/^[a-z][A-Za-z0-9_]*$/.test(key) || own(Object.prototype, key) || key === 'prototype') invalid('inventory item identifiers');
+    count(units, 'inventory item counts');
+  }
+  return Object.fromEntries(entries);
+}
+
+function validateFields(input, legacy) {
+  const gameVersion = input.gameVersion ?? (legacy ? GAME_VERSION : undefined);
+  if (typeof gameVersion !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)*$/.test(gameVersion)) invalid('game version');
+  const worldVersion = input.worldGenerationVersion ?? (legacy ? WORLD_GENERATION_VERSION : undefined);
+  if (Number.isSafeInteger(worldVersion) && worldVersion > WORLD_GENERATION_VERSION) {
+    throw new SaveError('future-world-version', 'This world requires a newer Terraforge world generator.');
+  }
+  if (worldVersion !== WORLD_GENERATION_VERSION) invalid('world generation version');
+  const world = record(input.world, 'world data');
+  const player = record(input.player, 'player data');
+  const stats = record(input.stats ?? (legacy ? {} : undefined), 'field statistics');
+  const settings = record(input.settings ?? (legacy ? {} : undefined), 'settings');
+  if (!Number.isSafeInteger(world.seed) && (typeof world.seed !== 'string' || !world.seed.trim())) invalid('world seed');
+  const nextEarthquakeAt = date(world.nextEarthquakeAt ?? null, 'next earthquake date');
+  const lastEarthquakeAt = date(world.lastEarthquakeAt ?? null, 'last earthquake date');
+  if (nextEarthquakeAt === 0) invalid('next earthquake date');
+  if (nextEarthquakeAt !== null && lastEarthquakeAt !== null && nextEarthquakeAt < lastEarthquakeAt) invalid('earthquake schedule');
+  const mapFacing = player.facing ?? (legacy ? 1 : undefined);
+  if (mapFacing !== -1 && mapFacing !== 1) invalid('player direction');
+  const controls = settings.controls ?? (legacy ? 'auto' : undefined);
+  const sound = settings.sound ?? (legacy ? true : undefined);
+  if (!CONTROLS.includes(controls)) invalid('control mode');
+  if (typeof sound !== 'boolean') invalid('sound setting');
+  return {
+    version: SAVE_VERSION,
+    gameVersion,
+    worldGenerationVersion: worldVersion,
+    world: {
+      seed: world.seed,
+      generation: count(world.generation ?? (legacy ? 0 : undefined), 'world generation'),
+      nextEarthquakeAt,
+      lastEarthquakeAt,
+      edits: chunkEdits(world.edits ?? (legacy ? [] : undefined)),
+      reinforced: chunkEdits(world.reinforced ?? [], true),
+    },
+    player: {
+      x: range(player.x, -WORLD_HALF_WIDTH * TILE, WORLD_HALF_WIDTH * TILE, 'player horizontal position'),
+      y: range(player.y, -Infinity, WORLD_DEPTH * TILE, 'player vertical position'),
+      facing: mapFacing,
+    },
+    inventory: inventoryCounts(input.inventory),
+    stats: {
+      mined: count(stats.mined ?? (legacy ? 0 : undefined), 'mined-block count'),
+      copper: count(stats.copper ?? 0, 'copper count'),
+      deepest: count(stats.deepest ?? 0, 'recorded depth'),
+      ...(own(stats, 'ores') ? { ores: count(stats.ores, 'ore count') } : {}),
+    },
+    settings: { controls, sound, volume: range(settings.volume ?? (legacy ? 0.65 : undefined), 0, 1, 'sound volume') },
+    rescueWait: range(input.rescueWait ?? 0, 0, Number.MAX_SAFE_INTEGER, 'recovery cooldown'),
+  };
+}
+
+function saveVersion(value) {
+  const save = record(value, 'data');
+  if (!Number.isSafeInteger(save.version) || save.version < 1) invalid('save format version');
+  if (save.version > SAVE_VERSION) {
+    throw new SaveError('future-version', 'This save requires a newer version of Terraforge.');
+  }
+  return save.version;
+}
+
+export function validateSave(value) {
+  if (saveVersion(value) === SAVE_VERSION) return validateFields(value, false);
+  return validateFields(validateFields(value, true), false);
+}
+
+function parse(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new SaveError('invalid-json', 'The save file could not be read as JSON.');
+  }
+}
+
+function storageError(error) {
+  if (error instanceof SaveError) return error;
+  if (error?.name === 'QuotaExceededError') return new SaveError('storage-full', 'There is not enough browser storage to save this world.');
+  return new SaveError('storage-unavailable', 'Browser storage did not complete the save operation.');
+}
+
+function browserStorage(key) {
+  try {
+    return globalThis[key];
+  } catch {
+    return null;
+  }
+}
+
+function openDatabase(indexedDB, name) {
+  if (!indexedDB) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    let request;
+    let blocked = false;
+    try {
+      request = indexedDB.open(name, 1);
+    } catch {
+      resolve(null);
+      return;
+    }
+    request.onupgradeneeded = () => request.result.createObjectStore(OBJECT_STORE);
+    request.onerror = () => {
+      if (request.error?.name === 'VersionError') reject(storageError(request.error));
+      else resolve(null);
+    };
+    request.onblocked = () => {
+      blocked = true;
+      reject(new SaveError('storage-blocked', 'Another open Terraforge tab is blocking save storage.'));
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      if (blocked) database.close();
+      else resolve(database);
+    };
+  });
+}
+
+function runDatabase(database, select, decide) {
+  return new Promise((resolve, reject) => {
+    let transaction;
+    let outcome;
+    let decisionError;
+    try {
+      transaction = database.transaction(OBJECT_STORE, 'readwrite');
+      const store = transaction.objectStore(OBJECT_STORE);
+      const records = {};
+      let remaining = select.length;
+      for (const key of select) {
+        const request = store.get(key);
+        request.onsuccess = () => {
+          records[key] = request.result;
+          if (--remaining) return;
+          try {
+            outcome = decide(records);
+            for (const [target, value] of Object.entries(outcome.write ?? {})) store.put(value, target);
+          } catch (error) {
+            decisionError = error;
+            transaction.abort();
+          }
+        };
+      }
+      transaction.oncomplete = () => resolve(outcome);
+      transaction.onabort = () => reject(storageError(decisionError ?? transaction.error));
+    } catch (error) {
+      transaction?.abort();
+      reject(storageError(error));
+    }
+  });
+}
+
+export class SaveStore {
+  constructor({ indexedDB = browserStorage('indexedDB'), storage = browserStorage('localStorage'), scope = INSTALLATION_PATH } = {}) {
+    this.storage = storage;
+    this.localKey = `terraforge:${scope}:saves`;
+    this.database = indexedDB;
+    this.databaseName = `terraforge:${scope}`;
+    this.opened = null;
+    this.pending = Promise.resolve();
+  }
+
+  serial(work) {
+    const task = this.pending.then(work);
+    this.pending = task.catch(() => {});
+    return task;
+  }
+
+  localRecords({ optional = false, recover = false } = {}) {
+    let text;
+    try {
+      if (!this.storage && !optional) throw new SaveError('storage-unavailable', 'This browser has save storage disabled.');
+      text = this.storage?.getItem(this.localKey);
+    } catch (error) {
+      if (optional) return {};
+      throw storageError(error);
+    }
+    if (!text) return {};
+    try {
+      const envelope = record(parse(text), 'local save records');
+      if (envelope.format !== 1) invalid('local save record version');
+      return record(envelope.saves, 'local save records');
+    } catch (error) {
+      if (recover) return { displaced: text };
+      throw error;
+    }
+  }
+
+  legacySave({ optional = false, recover = false } = {}) {
+    let text;
+    try {
+      text = this.storage?.getItem(LEGACY_KEY);
+    } catch (error) {
+      if (optional) return undefined;
+      throw storageError(error);
+    }
+    if (!text) return undefined;
+    try {
+      return parse(text);
+    } catch (error) {
+      if (recover) return text;
+      throw error;
+    }
+  }
+
+  async run(select, decide, { recover = false } = {}) {
+    this.opened ??= openDatabase(this.database, this.databaseName);
+    const database = await this.opened;
+    const update = native => {
+      const transferred = database && native.active === undefined
+        ? this.localRecords({ optional: true, recover }) : {};
+      const records = { ...transferred };
+      for (const key of RECORDS) if (native[key] !== undefined) records[key] = native[key];
+      if (records.active === undefined) records.active = this.legacySave({ optional: Boolean(database), recover });
+      const outcome = decide(records, transferred.active !== undefined);
+      if (outcome.write && database) outcome.write = { ...transferred, ...outcome.write };
+      return outcome;
+    };
+    let outcome;
+    if (database) {
+      outcome = await runDatabase(database, select, update);
+    } else {
+      const locks = browserStorage('window')?.navigator?.locks;
+      const commit = () => this.runLocal(update, recover);
+      outcome = locks ? await locks.request(this.localKey, async () => commit()) : commit();
+    }
+    if (outcome.error) throw outcome.error;
+    return outcome.value;
+  }
+
+  runLocal(update, recover) {
+    const local = this.localRecords({ recover });
+    const result = update(local);
+    if (result.write) {
+      try {
+        this.storage.setItem(this.localKey, JSON.stringify({ format: 1, saves: { ...local, ...result.write } }));
+      } catch (error) {
+        throw storageError(error);
+      }
+    }
+    return result;
+  }
+
+  load() {
+    return this.serial(() => this.run(['active', 'migration'], (records, transferred) => {
+      if (records.active === undefined) return { value: null };
+      if (saveVersion(records.active) === SAVE_VERSION) {
+        const value = validateFields(records.active, false);
+        return { value, write: transferred ? { active: value } : undefined };
+      }
+      const checked = validateFields(records.active, true);
+      const write = { migration: records.migration ?? records.active };
+      try {
+        const value = validateFields(checked, false);
+        return { value, write: { ...write, active: value } };
+      } catch (error) {
+        return { error, write };
+      }
+    }));
+  }
+
+  async save(snapshot) {
+    const value = validateSave(snapshot);
+    return this.serial(() => this.run(['active', 'migration'], records => {
+      const write = { active: value };
+      if (records.active !== undefined) {
+        write.rolling = validateSave(records.active);
+        if (records.active.version !== SAVE_VERSION) write.migration = records.migration ?? records.active;
+      }
+      return { value, write };
+    }));
+  }
+
+  import(source, { current } = {}) {
+    return this.serial(async () => {
+      let input = source;
+      if (typeof input?.text === 'function') {
+        try { input = await input.text(); } catch { throw new SaveError('unreadable-file', 'The browser could not open this save file.'); }
+      }
+      const raw = typeof input === 'string' ? parse(input.replace(/^\uFEFF/, '')) : input;
+      const value = validateSave(raw);
+      const live = current === undefined ? undefined : validateSave(current);
+      return this.run(['active', 'migration'], records => {
+        const write = { active: value };
+        const displaced = live ?? records.active;
+        if (displaced !== undefined) write.displaced = displaced;
+        if (raw.version !== SAVE_VERSION && records.migration === undefined) write.migration = raw;
+        return { value, write };
+      }, { recover: true });
+    });
+  }
+
+  backup(kind = 'rolling') {
+    return this.serial(() => {
+      if (kind !== 'rolling' && kind !== 'displaced' && kind !== 'migration') invalid('backup type');
+      return this.run(['active', kind], records => ({ value: records[kind] === undefined ? null : validateSave(records[kind]) }));
+    });
+  }
+
+  restoreBackup(kind = 'rolling', { current } = {}) {
+    return this.serial(() => {
+      if (kind !== 'rolling' && kind !== 'displaced' && kind !== 'migration') invalid('backup type');
+      const live = current === undefined ? undefined : validateSave(current);
+      return this.run(['active', kind], records => {
+        if (records[kind] === undefined) return { value: null };
+        const value = validateSave(records[kind]);
+        const write = { active: value };
+        const displaced = live ?? records.active;
+        if (displaced !== undefined) write.displaced = displaced;
+        return { value, write };
+      });
+    });
+  }
+
+  async export(snapshot) {
+    const value = snapshot === undefined ? await this.load() : validateSave(snapshot);
+    if (!value) throw new SaveError('no-save', 'There is no world to export.');
+    return { filename: SAVE_FILENAME, text: JSON.stringify(value) };
+  }
+}
