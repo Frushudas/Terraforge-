@@ -1,5 +1,5 @@
 import { MATERIALS, TILE } from './world.js';
-import { BUILD } from './industry.js';
+import { BUILD, RESOURCE_PRODUCTS, resourceInfo } from './industry.js';
 
 export const FIELD_PICK = Object.freeze({
   id: 'tool', name: 'Field Pick', description: 'The starter pick for soil, shallow stone, and copper.',
@@ -32,6 +32,10 @@ export const SHOPS = Object.freeze([
     x: 620, y: -93, w: 158, h: 93, doorX: 699, kits: Object.freeze(['ladder', 'block', 'platform', 'lamp', 'crate']),
   }),
   Object.freeze({
+    id: 'rustwater-machinery', name: 'Foundry Supply', type: 'machinery', district: 'Rustwater Outpost',
+    x: 840, y: -110, w: 178, h: 110, doorX: 929, kits: Object.freeze(['miner', 'belt', 'crusher', 'furnace', 'crate', 'generator']),
+  }),
+  Object.freeze({
     id: 'highland-outfitter', name: 'Highland Forge', type: 'outfitter', district: 'Highland Junction',
     x: -1800, y: -118, w: 185, h: 118, doorX: -1708, picks: Object.freeze(['iron_pick', 'steel_pick']),
   }),
@@ -42,7 +46,8 @@ export const SHOPS = Object.freeze([
 ]);
 
 const shopById = new Map(SHOPS.map(shop => [shop.id, shop]));
-const rawByKey = new Map(MATERIALS.filter(material => material.value > 0).map(material => [material.key, material]));
+const tradeGoods = new Map([...MATERIALS.filter(material => material.value > 0).map(material => [material.key, material]),
+  ...Object.entries(RESOURCE_PRODUCTS)]);
 const registeredShop = shop => shopById.get(shop?.id);
 const validCredits = credits => Number.isSafeInteger(credits) && credits >= 0;
 const held = (inventory, key) => {
@@ -91,7 +96,7 @@ export function districtAt(x) {
 
 export function unitPrice(shop, materialKey) {
   if (registeredShop(shop)?.type !== 'exchange') return 0;
-  return rawByKey.get(materialKey)?.value ?? 0;
+  return resourceInfo(materialKey)?.value ?? 0;
 }
 
 export function quotePurchase(shop, id, credits, ownedPicks) {
@@ -119,18 +124,18 @@ export function quoteKits(shop, id, amount, credits, inventory) {
 
 export function quoteSale(shop, inventory, credits, key, quantity) {
   const exchange = registeredShop(shop);
-  if (exchange?.type !== 'exchange') return failure('Visit an ore exchange to sell raw materials.');
+  if (exchange?.type !== 'exchange') return failure('Visit an ore exchange to sell materials.');
   if (!validCredits(credits)) return failure('Credit balance is unavailable.');
   const sales = [];
   if (key !== undefined) {
     const value = unitPrice(exchange, key);
-    if (!value) return failure('The exchange only buys raw materials.');
+    if (!value) return failure('The exchange cannot buy that item.');
     const available = held(inventory, key);
     const count = quantity ?? available;
     if (!Number.isSafeInteger(count) || count < 1 || count > available) return failure('You do not carry that quantity.');
-    sales.push({ key, name: rawByKey.get(key).name, count, value, earned: count * value });
+    sales.push({ key, name: resourceInfo(key).name, count, value, earned: count * value });
   } else {
-    for (const [materialKey, material] of rawByKey) {
+    for (const [materialKey, material] of tradeGoods) {
       const count = held(inventory, materialKey);
       if (count) sales.push({ key: materialKey, name: material.name, count, value: material.value, earned: count * material.value });
     }

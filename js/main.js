@@ -1,5 +1,5 @@
 import { Game, START_SEED } from './game.js';
-import { BUILD } from './industry.js';
+import { BUILD, acceptsMaterial, resourceInfo } from './industry.js';
 import { Renderer } from './render.js';
 import { SaveStore } from './save.js';
 import { PICKS, quoteSale, unitPrice } from './town.js';
@@ -7,6 +7,7 @@ import { UI } from './ui.js';
 
 const STEP = 1 / 120;
 const AUTOSAVE_INTERVAL = 6_000;
+const INACTIVITY_LIMIT = 120_000;
 const MOVEMENT_KEYS = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight',
   'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight']);
 const CHANGE_CONTROL = [ ['auto', 'Automatic'], ['pc', 'Keyboard & mouse'], ['mobile', 'Touch'] ];
@@ -36,6 +37,9 @@ let accumulator = 0;
 let dirtyFrame = true;
 let changingWorld = false;
 let shopFeedback = '';
+let interactingMachine = null;
+let lastActivity = performance.now();
+let idlePaused = false;
 
 function clearInput() {
   keys.clear();
@@ -59,6 +63,7 @@ function useGame(next) {
 function renderHUD() {
   const nearbyLadder = Math.abs(game.player.x + game.player.width / 2 - 60) < 33 && game.depth < 11;
   const shop = game.nearbyShop;
+  const machine = shop ? null : game.nearbyMachine;
   const slots = equippedSlots();
   ui.render({
     depth: game.depth,
@@ -75,7 +80,8 @@ function renderHUD() {
     buildMode: game.buildMode,
     removeMode: game.removeMode,
     buildLabel: BUILD[game.buildKit].name,
-    nearbyShop: shop && { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : 'Shop' },
+    nearbyShop: shop ? { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : 'Shop' }
+      : machine ? { name: BUILD[machine.id].name, actionLabel: 'Use' } : null,
     controls: game.settings.controls,
     status: saveState,
     paused: Boolean(panel),
@@ -163,11 +169,35 @@ function shopSpec(shop) {
       meta: `${price * material.count} Credits`, actions }];
   });
   if (offer.ok && items.length > 1) dialog.actions.unshift(button(`Sell all for ${offer.earned}`, 'sell-all'));
-  return { ...dialog, body: shopFeedback || (!items.length ? 'Bring raw minerals from the mine to sell here.' : undefined), items };
+  return { ...dialog, body: shopFeedback || (!items.length ? 'Bring minerals or processed goods to sell here.' : undefined), items };
+}
+
+function machineSpec(machine) {
+  const build = BUILD[machine.id];
+  const count = build.kind === 'crate' ? machine.buffer.length : machine.output.length;
+  const list = packets => {
+    const stack = {};
+    for (const key of packets) stack[key] = (stack[key] ?? 0) + 1;
+    return Object.entries(stack).map(([key, amount]) => `${amount} × ${resourceInfo(key)?.name ?? key}`).join(', ') || 'Empty';
+  };
+  const info = [build.description];
+  if (machine.buffer.length) info.push(`${build.kind === 'crate' ? 'Storage' : 'Input'} · ${list(machine.buffer)}`);
+  if (machine.output.length) info.push(`Output · ${list(machine.output)}`);
+  if (build.kind === 'generator') info.push(`Fuel reserve · ${Math.ceil(machine.fuel)} seconds at full load`);
+  if (shopFeedback) info.push(shopFeedback);
+  const items = game.resources().filter(item => acceptsMaterial(machine, item.key)).map(item => {
+    const actions = [button('Load 1', 'load-one', { value: item.key })];
+    if (item.count > 1) actions.push(button('Load stack', 'load-stack', { value: item.key }));
+    return { ...item, meta: `×${item.count}`, actions };
+  });
+  const actions = count ? [button(`Collect (${count})`, 'collect')] : [];
+  actions.push(done('Back to world'));
+  return { title: build.name, subtitle: machine.status, body: info, items, actions };
 }
 
 function panelSpec(kind) {
   if (kind === 'shop') return shopSpec(game.nearbyShop);
+  if (kind === 'machine' && interactingMachine) return machineSpec(interactingMachine);
   if (kind === 'inventory') {
     const resources = game.resources().sort((a, b) => b.count - a.count);
     const picks = game.ownedPicks.map(id => {
@@ -219,6 +249,7 @@ function panelSpec(kind) {
   }
   return {
     title: 'Paused', subtitle: game.location,
+    body: idlePaused ? 'Paused after two minutes without input.' : undefined,
     items: [
       { name: 'World save', description: saveState,
         actions: [button('Save', 'save'), button('Export Save', 'export'), button('Import Save', 'import'), button('Restore Backup', 'backup')] },
@@ -247,6 +278,9 @@ function closePanel() {
   }
   panel = null;
   shopFeedback = '';
+  interactingMachine = null;
+  idlePaused = false;
+  lastActivity = performance.now();
   clearInput();
   accumulator = 0;
   ui.close();
@@ -260,6 +294,33 @@ function interactAtShop() {
   game.audio.unlock();
   openPanel('shop');
   return true;
+}
+
+function interact() {
+  if (panel) return false;
+  if (interactAtShop()) return true;
+  const machine = game.nearbyMachine;
+  if (!machine) return false;
+  interactingMachine = machine;
+  shopFeedback = '';
+  game.audio.unlock();
+  openPanel('machine');
+  return true;
+}
+
+function machineAction(command, value) {
+  const machine = interactingMachine;
+  if (panel !== 'machine' || !machine || game.factory.at(machine.x, machine.y) !== machine) return;
+  const result = command === 'collect'
+    ? game.factory.collect(machine.x, machine.y, game.inventory)
+    : game.factory.insert(machine.x, machine.y, value, command === 'load-one' ? 1 : game.inventory[value], game.inventory);
+  shopFeedback = result.ok ? `${result.count} ${command === 'collect' ? 'collected' : 'loaded'}.` : result.reason;
+  if (result.ok) {
+    game.audio.confirm();
+    void saveField(true);
+  }
+  ui.dialog(machineSpec(machine));
+  renderHUD();
 }
 
 function equip(id) {
@@ -349,11 +410,13 @@ async function replaceWorld(operation) {
 
 async function action({ detail: { action: command, value } }) {
   if (!game || changingWorld) return;
+  lastActivity = performance.now();
   if (command === 'close') closePanel();
   if (command === 'pause') panel === 'pause' ? closePanel() : openPanel('pause');
   if (command === 'pause-menu') openPanel('pause');
   if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery'].includes(command)) openPanel(command);
-  if (command === 'interact') interactAtShop();
+  if (command === 'interact') interact();
+  if (['collect', 'load-one', 'load-stack'].includes(command)) machineAction(command, value);
   if (command === 'hotbar' && !panel) {
     pickSlot(Number(value));
     ui.canvas.focus({ preventScroll: true });
@@ -437,6 +500,7 @@ function held(...codes) { return codes.some(code => keys.has(code)); }
 
 function keyDown(event) {
   if (!game || event.ctrlKey || event.metaKey || event.altKey) return;
+  lastActivity = performance.now();
   const code = event.code;
   if (code === 'Escape') {
     event.preventDefault();
@@ -452,7 +516,7 @@ function keyDown(event) {
     return;
   }
   if (code === 'KeyE') {
-    if (!event.repeat && interactAtShop()) event.preventDefault();
+    if (!event.repeat && interact()) event.preventDefault();
     return;
   }
   if (code === 'KeyB' || code === 'KeyR' || code === 'KeyX') {
@@ -472,6 +536,7 @@ function keyDown(event) {
 }
 
 function pointAt(event) {
+  lastActivity = performance.now();
   const rect = ui.canvas.getBoundingClientRect();
   targetPointer.x = (event.clientX - rect.left) * renderer.width / rect.width;
   targetPointer.y = (event.clientY - rect.top) * renderer.height / rect.height;
@@ -544,6 +609,7 @@ function inputForStep() {
 document.addEventListener('keydown', keyDown);
 document.addEventListener('keyup', event => keys.delete(event.code));
 document.addEventListener('pointerdown', event => {
+  lastActivity = performance.now();
   const control = event.target.closest('[data-hold]');
   if (!control || panel) return;
   game?.audio.unlock();
@@ -582,7 +648,10 @@ function loseFocus() {
 }
 
 window.addEventListener('blur', loseFocus);
-window.addEventListener('focus', () => { active = !document.hidden; });
+window.addEventListener('focus', () => {
+  active = !document.hidden;
+  lastActivity = performance.now();
+});
 window.addEventListener('pagehide', loseFocus);
 window.addEventListener('pageshow', () => { active = !document.hidden; });
 document.addEventListener('visibilitychange', () => {
@@ -593,6 +662,11 @@ document.addEventListener('visibilitychange', () => {
 function frame(now) {
   const delta = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
   lastFrame = now;
+  if (!panel && active && game.factory.objects.length && now - lastActivity >= INACTIVITY_LIMIT) {
+    idlePaused = true;
+    openPanel('pause');
+    void saveField(true);
+  }
   if (!panel && active && !document.hidden) {
     const input = inputForStep();
     syncTarget();

@@ -3,7 +3,7 @@ import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
 
 export const SAVE_VERSION = 4;
-export const GAME_VERSION = '0.4.0';
+export const GAME_VERSION = '0.5.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 

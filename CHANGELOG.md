@@ -1,11 +1,17 @@
 # Terraforge changelog
 
+## 0.5.0 · Stage 5 playtest
+
+- Foundry Supply sells taps, conveyors, crushers, furnaces, crates, and coal generators. Connect them to extract finite mineral deposits and turn raw material into more valuable products.
+- Interact with machines to load stock and fuel, check bottlenecks, and collect output. Factory production pauses when the game loses focus, is paused or hidden, or receives no input for two minutes.
+- Chromium verified fueling, processing, collection, pause, and offline recovery. Simulation tests covered production and backpressure.
+
 ## 0.4.0 · Stage 4 playtest
 
 - Build on the surface or underground with placement previews, rotation, and removal. The starter kit contains blocks, platforms, ladders, lamps, and a storage crate.
 - Frame & Rail in Rustwater stocks construction supplies and storage crates.
 - Desktop and touch construction controls share the same placement rules. Schema 4 saves store placed machinery, kit status, and construction progress.
-- Chromium verified desktop placement and reclamation, including persistence across an offline reload.
+- Chromium verified desktop and emulated landscape iPad placement and reclamation, including persistence across an offline reload.
 
 ## 0.3.0 · Stage 3 playtest
 
@@ -22,7 +28,7 @@
 
 ## Development progress
 
-The build is at the Stage 4 playtest checkpoint. Stage 5 covers industrial production. Vehicles, advanced exploration, geological events, and research codes follow in later stages.
+The build is at the Stage 5 playtest checkpoint. Stage 6 covers mining vehicles. Advanced exploration, geological events, and research codes follow in later stages.
 
 ## Known limits
 

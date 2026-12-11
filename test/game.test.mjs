@@ -142,3 +142,20 @@ test('building protects the player and places machine footprints', () => {
   assert.equal(game.factory.at(6, -1).id, 'crate');
   assert.equal(new Game(game.snapshot()).factory.at(6, -1).id, 'crate');
 });
+
+test('processing progresses only with active updates and processed output sells at the exchange', () => {
+  const game = new Game({ inventory: { generator: 1, crusher: 1, crate: 1, copper: 2, coal: 1 } });
+  for (const [id, x] of [['generator', 6], ['crusher', 7], ['crate', 8]]) {
+    assert.equal(game.factory.place(id, x, -1, 1, game.world, game.inventory).ok, true);
+  }
+  game.factory.insert(6, -1, 'coal', 1, game.inventory);
+  game.factory.insert(7, -1, 'copper', 2, game.inventory);
+  const saved = new Game(game.snapshot());
+  assert.equal(saved.factory.at(8, -1).buffer.length, 0);
+  assert.equal(saved.credits, 0);
+  advance(saved, 585);
+  assert.equal(saved.factory.collect(8, -1, saved.inventory).count, 2);
+  assert.equal(saved.resources()[0].key, 'crushed_copper');
+  saved.player.x = 464;
+  assert.ok(saved.sellSamples().earned > 28);
+});

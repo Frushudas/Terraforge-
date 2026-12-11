@@ -108,6 +108,7 @@ const MAX_MACHINES = 15000;
 const cellKey = (x, y) => `${x},${y}`;
 const failure = reason => ({ ok: false, reason });
 const success = result => ({ ok: true, ...result });
+const unrestricted = () => true;
 const inBounds = (build, x, y) => Number.isSafeInteger(x) && Number.isSafeInteger(y) &&
   x >= -WORLD_HALF_WIDTH && x + build.w <= WORLD_HALF_WIDTH && y + build.h <= WORLD_DEPTH;
 const stock = (inventory, key) => {
@@ -225,18 +226,23 @@ function outputKey(build, input) {
   return RESOURCE_PRODUCTS[input]?.next;
 }
 
-function findDeposit(machine, build, world) {
+function findDeposit(machine, build, world, canExcavate) {
+  let protectedGround = false;
   for (let offset = 0; offset < build.w; offset++) {
     const x = machine.x + offset;
     for (let depth = 0; depth < build.reach; depth++) {
       const y = machine.y + build.h + depth;
       const material = MATERIALS[world.get(x, y)];
       if (!material?.solid) continue;
+      if (!canExcavate(x, y)) {
+        protectedGround = true;
+        break;
+      }
       if (!rawMaterials.has(material.key) || material.hardness > build.hardness) break;
       return { x, y, depth, resource: material.key };
     }
   }
-  return null;
+  return protectedGround ? { blocked: true } : null;
 }
 
 function reinforcementCells(build, x, y, world) {
@@ -298,7 +304,7 @@ export class Factory {
     return this.cells.get(cellKey(x, y));
   }
 
-  preview(id, x, y, dir, world, inventory, player) {
+  preview(id, x, y, dir, world, inventory, player, canExcavate = unrestricted) {
     const build = Object.hasOwn(BUILD, id) && BUILD[id];
     if (!build || !Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return failure('Choose a grid cell.');
     if (!inBounds(build, x, y)) return failure('The footprint lies beyond the world boundary.');
@@ -323,13 +329,15 @@ export class Factory {
       if (world.depthAt(x, y) > build.maxDepth) return failure('The drill cannot operate at this depth.');
       const foundation = MATERIALS[world.get(x, y + build.h)];
       if (!foundation?.solid || !rawMaterials.has(foundation.key)) return failure('Place the drill directly above natural ground.');
-      if (!findDeposit({ x, y, drillDepth: 0 }, build, world)) return failure('No drillable material beneath this footprint.');
+      const deposit = findDeposit({ x, y }, build, world, canExcavate);
+      if (deposit?.blocked) return failure('The drill cannot cut through protected ground.');
+      if (!deposit) return failure('No drillable material beneath this footprint.');
     }
     return success({ build, dir: facing });
   }
 
-  place(id, x, y, dir, world, inventory, player) {
-    const check = this.preview(id, x, y, dir, world, inventory, player);
+  place(id, x, y, dir, world, inventory, player, canExcavate = unrestricted) {
+    const check = this.preview(id, x, y, dir, world, inventory, player, canExcavate);
     if (!check.ok) return check;
     const { build } = check;
     let object;
@@ -408,7 +416,7 @@ export class Factory {
     return count;
   }
 
-  step(dt, world) {
+  step(dt, world, canExcavate = unrestricted) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     const seconds = Math.min(dt, 0.1);
     const supplies = [];
@@ -417,12 +425,9 @@ export class Factory {
       machine.active = false;
       machine.powered = !build.power;
       if (build.kind !== 'generator') continue;
-      if (machine.fuel <= 0 && machine.buffer.length) {
-        const fuel = machine.buffer.shift();
-        machine.fuel = build.fuelSeconds * (fuel === 'fired_coal' ? 1.8 : 1);
-      }
-      machine.status = machine.fuel > 0 ? 'Ready' : 'Needs coal';
-      if (machine.fuel > 0) supplies.push({ machine, build, left: build.supply });
+      const fueled = machine.fuel > 0 || machine.buffer.length > 0;
+      machine.status = fueled ? 'Ready' : 'Needs coal';
+      if (fueled) supplies.push({ machine, build, left: build.supply });
     }
 
     for (const machine of this.objects) {
@@ -442,9 +447,9 @@ export class Factory {
       }
       let deposit;
       if (source) {
-        deposit = findDeposit(machine, build, world);
-        if (!deposit) {
-          machine.status = 'Deposit exhausted';
+        deposit = findDeposit(machine, build, world, canExcavate);
+        if (!deposit || deposit.blocked) {
+          machine.status = deposit?.blocked ? 'Protected ground' : 'Deposit exhausted';
           continue;
         }
       }
@@ -500,9 +505,14 @@ export class Factory {
     for (const supply of supplies) {
       const demand = supply.build.supply - supply.left;
       if (!demand) continue;
-      supply.machine.active = true;
-      supply.machine.status = `${demand}/${supply.build.supply} power`;
-      supply.machine.fuel = Math.max(0, supply.machine.fuel - seconds * demand / supply.build.supply);
+      const { machine, build } = supply;
+      if (machine.fuel <= 0) {
+        const fuel = machine.buffer.shift();
+        machine.fuel = build.fuelSeconds * (fuel === 'fired_coal' ? 1.8 : 1);
+      }
+      machine.active = true;
+      machine.status = `${demand}/${build.supply} power`;
+      machine.fuel = Math.max(0, machine.fuel - seconds * demand / build.supply);
     }
   }
 

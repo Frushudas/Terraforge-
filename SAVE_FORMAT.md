@@ -16,12 +16,14 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | `credits` | Balance of Credits earned through trades |
 | `ownedPicks` | Stable identifiers for the player's pickaxes |
 | `equippedPick` | Identifier of the currently equipped pickaxe |
-| `factory` | Placed machine records and their orientations |
+| `factory` | Placed machines, orientations, buffered materials, process progress, and remaining fuel |
 | `kitGranted` | Whether the world has received its one-time construction starter kit |
 | `settings` | Control mode, audio toggle, and volume |
 | `rescueWait` | Remaining recovery cooldown in active-game seconds |
 
 Terrain edits use `["chunkX,chunkY", [[cellIndex, tileId], …]]`. Each chunk is 32 × 32 cells and its cell index is row-major. A saved tile identifier of `0` marks an excavated cell. The world seed and generation version recreate every untouched cell.
+
+Factory progress resumes from saved machine state during active play. The elapsed time between game sessions never advances production.
 
 ## Storage and recovery
 

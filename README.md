@@ -1,6 +1,6 @@
 # Terraforge
 
-Terraforge is a single-player browser game about exploring a continuous underground, mining minerals, trading at surface towns, and building a worksite. [Development changelog](./CHANGELOG.md)
+Terraforge is a single-player browser game about exploring a continuous underground, mining minerals, and building a worksite that processes what you dig. [Development changelog](./CHANGELOG.md)
 
 ## Play locally
 
@@ -14,14 +14,14 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Climb a ladder | W/S or the up and down arrow keys |
 | Sprint and jump | Shift and Space |
 | Aim and mine | Point and hold the left mouse button |
-| Open a nearby shop | E |
+| Open a nearby shop or machine | E |
 | Toggle Build mode | B |
 | Place selected construction | Right-click |
 | Rotate construction or toggle removal | R or X |
 | Inventory | Tab |
 | Pause or close a panel | Esc |
 
-On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront and tap **Interact** to trade. Open **Build** to use the construction controls. Change input modes in Settings. Landscape leaves the most room for the playfield.
+On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront or machine and tap **Interact**. Open **Build** to use the construction controls. Change input modes in Settings. Landscape leaves the most room for the playfield.
 
 ## Mine and trade
 
@@ -32,6 +32,16 @@ Hold Mine on a reachable tile until it breaks. The ladder at Rustwater reaches c
 ## Stage 4 construction
 
 Each world receives a starter kit of blocks, platforms, ladders, lamps, and a storage crate once. Enter Build mode and select a piece from your pack. Aim at a reachable tile and check the placement preview before placing it. Use removal mode to reclaim placed pieces for your next build. The same controls work above ground and in excavated rooms. **Frame & Rail** at Rustwater sells more supplies.
+
+## Stage 5 processing
+
+Buy machinery from **Foundry Supply** in Rustwater. Place the core tap over a vein and line up each machine against the next, facing in the direction of travel.
+
+**Core tap → Conveyor → Jaw crusher → Batch furnace → Storage crate**
+
+Put a coal generator within eight tiles of the powered machines. Approach it and use **Load 1** or **Load stack** to fuel it. Use **Collect** at the crate to take the finished material, then sell it at an ore exchange for more than the raw mineral. If output backs up, empty the crate and check which machine is holding material.
+
+Production advances during active play. It pauses while the game is paused, hidden, or unfocused, and after two minutes without input. Reopening the game resumes saved factory progress.
 
 ## Save and move a world
 

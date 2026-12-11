@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { BUILD, Factory, acceptsMaterial, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
 import { MAT, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
 
-function advance(factory, world, seconds) {
-  for (let frame = 0; frame < seconds * 30; frame++) factory.step(1 / 30, world);
+function advance(factory, world, seconds, canExcavate) {
+  for (let frame = 0; frame < seconds * 30; frame++) factory.step(1 / 30, world, canExcavate);
 }
 
 test('a powered mining line consumes its vein and makes ingots', () => {
@@ -116,4 +116,82 @@ test('factory snapshots reject invalid footprints and oversized machine inventor
   assert.throws(() => validateFactorySnapshot([{ ...crate, output: ['copper'] }]), /state/i);
   assert.throws(() => validateFactorySnapshot([{ ...crate, progress: Infinity }]), /state/i);
   assert.throws(() => validateFactorySnapshot([{ ...crate, id: 'belt', buffer: ['copper'], output: ['copper'] }]), /state/i);
+});
+
+test('a miner stops at protected ground without skipping to the layer below', () => {
+  const world = new World('protected-extraction');
+  const factory = new Factory();
+  const bag = { miner: 1, generator: 1, coal: 1 };
+  for (let y = 0; y < 3; y++) world.set(-8, y, MAT.COPPER);
+  const paved = (x, y) => x !== -8 || y >= 2;
+  assert.equal(factory.place('miner', -8, -1, 1, world, bag, null, paved).ok, false);
+  assert.equal(bag.miner, 1);
+  assert.equal(factory.place('miner', -8, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('generator', -10, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(-10, -1, 'coal', 1, bag).ok, true);
+
+  const protectSecondLayer = (x, y) => x !== -8 || y !== 1;
+  advance(factory, world, 5, protectSecondLayer);
+  assert.equal(world.get(-8, 0), MAT.AIR);
+  assert.equal(world.get(-8, 1), MAT.COPPER);
+  assert.equal(world.get(-8, 2), MAT.COPPER);
+  assert.equal(factory.at(-8, -1).status, 'Protected ground');
+  assert.deepEqual(factory.at(-8, -1).output, ['copper']);
+});
+
+test('queued fuel is conserved during idle time and machine recovery is safe to retry', () => {
+  const world = new World('fuel-recovery');
+  const factory = new Factory();
+  const bag = { generator: 1, crusher: 1, coal: 2, copper: 1 };
+  assert.equal(factory.place('generator', -2, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(-2, -1, 'coal', 2, bag).count, 2);
+  advance(factory, world, 8);
+  assert.equal(factory.at(-2, -1).fuel, 0);
+  assert.deepEqual(factory.at(-2, -1).buffer, ['coal', 'coal']);
+  assert.equal(factory.remove(-2, -1, bag, world).ok, true);
+  assert.equal(factory.remove(-2, -1, bag, world).ok, false);
+  assert.equal(bag.coal, 2);
+
+  assert.equal(factory.place('generator', -2, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('crusher', 0, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(-2, -1, 'coal', 2, bag).count, 2);
+  assert.equal(factory.insert(0, -1, 'copper', 1, bag).count, 1);
+  advance(factory, world, 0.5);
+  assert.ok(factory.at(-2, -1).fuel > 0);
+  assert.deepEqual(factory.at(-2, -1).buffer, ['coal']);
+
+  const fullPack = { ...bag, coal: Number.MAX_SAFE_INTEGER };
+  assert.equal(factory.remove(-2, -1, fullPack, world).ok, false);
+  assert.deepEqual(factory.at(-2, -1).buffer, ['coal']);
+  assert.equal(fullPack.generator, 0);
+  assert.equal(factory.remove(-2, -1, bag, world).ok, true);
+  assert.equal(factory.remove(-2, -1, bag, world).ok, false);
+  assert.equal(bag.coal, 1);
+  assert.equal(factory.place('generator', -2, -1, 1, world, bag).ok, true);
+  assert.equal(factory.at(-2, -1).fuel, 0);
+});
+
+test('conveyors hold one packet at a time and unblock without dropping packets', () => {
+  const world = new World('conveyor-queue');
+  const factory = new Factory();
+  const bag = { belt: 2, crate: 1, copper: 3, clay: 20 };
+  assert.equal(factory.place('belt', -8, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('belt', -7, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('crate', -6, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(-6, -1, 'clay', 20, bag).count, 20);
+  assert.equal(factory.insert(-8, -1, 'copper', 1, bag).count, 1);
+  advance(factory, world, 1);
+  assert.equal(factory.insert(-8, -1, 'copper', 1, bag).count, 1);
+  advance(factory, world, 1);
+
+  assert.deepEqual(factory.at(-8, -1).output, ['copper']);
+  assert.deepEqual(factory.at(-7, -1).output, ['copper']);
+  assert.equal(factory.insert(-8, -1, 'copper', 1, bag).ok, false);
+  assert.equal(bag.copper, 1);
+  assert.equal(factory.collect(-6, -1, bag).count, 20);
+  advance(factory, world, 1);
+  assert.equal(factory.remove(-6, -1, bag, world).ok, true);
+  assert.equal(factory.remove(-6, -1, bag, world).ok, false);
+  assert.equal(bag.copper, 3);
+  assert.equal(bag.crate, 1);
 });
