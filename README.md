@@ -25,13 +25,13 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Inventory | Tab |
 | Pause or close a panel | Esc |
 
-On a tablet, drag across the world to aim. Hold Mine while using the movement buttons to dig on the move. Approach a storefront, machine, or rig and tap **Interact**. Open **Build** to use the construction controls. Change input modes in Settings. Landscape leaves the most room for the playfield.
+On a tablet, drag the joystick to move, climb, or steer. Hold **Mine** with a second finger to cut toward the joystick or facing direction. Tap the world to aim at a specific tile. Approach a storefront, machine, or rig and use the on-screen interaction control. Open **Build** to place structures or route cables. Change input modes in Settings.
 
 ## Mine and trade
 
 Hold Mine on a reachable tile until it breaks. The ladder at Rustwater reaches copper and other shallow seams. Bring recovered samples to the **Ore Exchange** in Rustwater or **Junction Assay** in Highland Junction and sell them for Credits.
 
-**Rustwater Supply** sells the iron pick for 40 Credits. **Highland Forge** also stocks the steel pick for 165 Credits. Upgraded picks work harder formations and speed up excavation.
+**Rustwater Supply** sells the iron pick for 40 Credits. **Highland Forge** also stocks the steel pick for 165 Credits. Upgraded picks work harder formations and speed up excavation. The wallet shows the full Credits balance, and the Upgrade Catalogue lists equipment costs and research separately.
 
 ## Build a worksite
 
@@ -39,23 +39,29 @@ Each world receives a starter kit of blocks, platforms, ladders, lamps, and a st
 
 ## Process minerals
 
-Buy machinery from **Foundry Supply** in Rustwater. Place the core tap over a vein and line up each machine against the next, facing in the direction of travel.
+Buy machinery from **Foundry Supply** in Rustwater, or visit **Mill Supply** in Highland Junction for advanced equipment. Place a Pebble miner over a vein and line up the machines in the direction of travel.
 
-**Core tap → Conveyor → Jaw crusher → Batch furnace → Storage crate**
+**Pebble → Conveyor → Jaw crusher → Batch furnace → Storage crate**
 
-Put a coal generator within eight tiles of the powered machines. Approach it and use **Load 1** or **Load stack** to fuel it. Use **Collect** at the crate to take the finished material, then sell it at an ore exchange for more than the raw mineral. If output backs up, empty the crate and check which machine is holding material.
+Put a coal generator near the basic machines and fuel it with **Load 1** or **Load stack**. Wire higher-tier equipment to power with the required cable grade. Use **Collect** at the crate to take the finished material and sell it at an ore exchange. Advanced refineries increase the value of fired goods.
 
 Production advances during active play. It pauses while the game is paused, hidden, or unfocused, and after two minutes without input. Reopening the game resumes saved factory progress.
 
 ## Drive a mining rig
 
-Visit **Rig Works** in Rustwater to buy a mining rig. The dealer has six models with different cutter strengths, sizes, and cargo capacities. Approach a parked rig, use **Interact**, and select **Enter rig**. Steer while holding Mine to cut through terrain, or hold Down with Mine to excavate a shaft. Use **Interact** to exit when there is room to step out. Choose **Unload cargo** in Inventory or the rig menu to move mined material into your pack.
+Visit **Rig Works** in Rustwater to buy a mining rig. Approach a parked rig, use **Interact**, and select **Enter rig**. Steer while holding Mine to cut through terrain. Use Down with Mine to excavate a shaft. The articulated rigs can cut diagonally. Use **Interact** to exit and **Unload cargo** to move material into your pack.
+
+## Power equipment and lifts
+
+- **Fit and charge batteries.** Buy cells at **Frame & Rail**. Fit a small cell to a handheld drill in Inventory, or fit a compatible vehicle pack while near a rig. Connect a charger to a fueled generator, open its controls, and choose **Charge**. The cell charges during active play and is available to fit when full.
+- **Connect power.** Select a cable kit in Build mode and drag from one installed machine to another. Cable grades determine reach, depth, and load. A charger or lift must have a powered route of the required grade.
+- **Travel by lift.** Place matching Personnel, Cargo, or Atlas stations in one clear vertical shaft. Wire the stations, open a station, and choose **Travel**. Cargo carries compact rigs, and Atlas carries larger ones.
 
 ## Explore deeper
 
 Buy brighter lamps and geological scanners at the **Survey Station** in western Rustwater. Use Q or tap **Scan** to pulse the equipped scanner. The markers give approximate locations and fade after the pulse. Each scanner needs time to recharge during play. Mounted radar requires a compatible deep rig.
 
-**Highland Forge** sells advanced picks and powered drills for harder rock. Powered drills draw from a battery that recharges during play, and the heavy cutters can widen an excavation.
+**Highland Forge** sells advanced picks and powered drills for harder rock. Powered drills use removable cells. Heavy cutters can widen an excavation.
 
 ## Prepare for earthquakes
 
@@ -67,9 +73,9 @@ After a quake, open **Pause → Recovery** and choose **Recover all** to return 
 
 ## Research equipment
 
-Reading sessions can cover any book and take place outside Terraforge. Paste the reward code from a session into **Pause → Redeem Code** to receive Research Points. Open **Pause → Research** to spend points on technologies and **Upgrade Catalogue** to check requirements and find the shops that stock the gear. Buy unlocked equipment with Credits at its shop. [Reading code generation](./READING_CODES.md)
+Reading sessions can cover any book and take place outside Terraforge. Paste the reward code into **Pause → Redeem Code** to receive Research Points. Visit the **Research Center** east of Rig Works to spend points on licences. Use the **Upgrade Catalogue** to compare requirements and locate equipment, then buy unlocked items with Credits. [Reading code generation](./READING_CODES.md)
 
-The source registries list available equipment, construction kits, and research requirements. [Equipment](./js/equipment.js) · [Industrial kits](./js/industry.js) · [Research](./js/research.js)
+The source registries list equipment, construction kits, power hardware, and research requirements. [Equipment](./js/equipment.js) · [Industrial kits](./js/industry.js) · [Power](./js/power.js) · [Research](./js/research.js)
 
 ## Save and move a world
 

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { VEHICLES } from '../js/equipment.js';
+import { BATTERIES, CABLES, CHARGERS, LIFTS } from '../js/power.js';
 import { makeReadingCode } from '../js/research.js';
 import { GAME_VERSION, SAVE_FILENAME, SAVE_VERSION, SaveStore, validateSave } from '../js/save.js';
 import { MAT, World } from '../js/world.js';
@@ -8,6 +10,7 @@ const LEGACY_KEY = 'terraforge.frontier.v1';
 
 const starterGear = () => ({ light: 'basic', lights: ['basic'], scanner: null, scanners: [], energy: 100 });
 const starterResearch = () => ({ points: 0, unlocked: [], redeemed: [] });
+const starterInfra = () => ({ initialized: false, links: [], cells: [], handCell: null, charging: [], transit: null });
 
 function memoryStorage() {
   const data = new Map();
@@ -44,12 +47,12 @@ function stageThreeSnapshot(seed) {
   };
 }
 
-function snapshot(seed) {
+function stageFourSnapshot(seed) {
   const stageThree = stageThreeSnapshot(seed);
   const world = new World(stageThree.world.seed, stageThree.world);
   world.set(6, -2, MAT.PLATFORM);
   return {
-    ...stageThree, version: SAVE_VERSION, gameVersion: GAME_VERSION, world: { ...world.snapshot(), events: [] },
+    ...stageThree, version: 4, gameVersion: '1.0.0', world: { ...world.snapshot(), events: [] },
     kitGranted: true,
     factory: [{ id: 'crate', x: 7, y: -1, dir: 1, buffer: ['copper'], output: [], progress: 0, fuel: 0, drillDepth: 0, lane: 0 }],
     vehicles: [], mounted: null,
@@ -59,6 +62,10 @@ function snapshot(seed) {
     inventory: { ...stageThree.inventory, platform: 3 },
     stats: { ...stageThree.stats, placed: 2, machines: 1 },
   };
+}
+
+function snapshot(seed) {
+  return { ...stageFourSnapshot(seed), version: SAVE_VERSION, gameVersion: GAME_VERSION, infrastructure: starterInfra() };
 }
 
 test('world and preferences survive storage reload and a portable transfer', async () => {
@@ -122,6 +129,7 @@ test('stage two upgrade preserves the world and every existing recovery point', 
     gear: starterGear(),
     recovery: {},
     research: starterResearch(),
+    infrastructure: starterInfra(),
     stats: { ...active.stats, sold: 0, placed: 0, machines: 0 },
   });
   assert.equal(new World(upgraded.world.seed, upgraded.world).get(4, 0), MAT.AIR);
@@ -172,6 +180,7 @@ test('stage three upgrade retains economy progress and existing migration backup
     gear: starterGear(),
     recovery: {},
     research: starterResearch(),
+    infrastructure: starterInfra(),
     stats: { ...active.stats, placed: 0, machines: 0 },
   });
   assert.deepEqual(await store.backup('migration'), migrated);
@@ -257,27 +266,33 @@ test('validating factory footprints and stored contents protects the current con
 });
 
 test('earlier schema four saves get an empty garage without changing their progress', () => {
-  const old = snapshot();
+  const old = stageFourSnapshot();
   old.gameVersion = '0.5.0';
   delete old.vehicles;
   delete old.mounted;
   delete old.gear;
-  assert.deepEqual(validateSave(old), { ...old, vehicles: [], mounted: null, gear: starterGear() });
+  assert.deepEqual(validateSave(old), {
+    ...old, version: SAVE_VERSION, gameVersion: GAME_VERSION, vehicles: [], mounted: null,
+    gear: starterGear(), infrastructure: starterInfra(),
+  });
 });
 
 test('older mounted worlds keep their rig and receive starter exploration gear', () => {
-  const old = snapshot();
+  const old = stageFourSnapshot();
   old.gameVersion = '0.6.0';
   old.vehicles = [{ id: 'mini', x: 52, y: -23, facing: 1, cargo: { copper: 8 } }];
   old.mounted = 0;
   delete old.gear;
-  assert.deepEqual(validateSave(old), { ...old, gear: starterGear() });
+  assert.deepEqual(validateSave(old), {
+    ...old, version: SAVE_VERSION, gameVersion: GAME_VERSION, vehicles: [{ ...old.vehicles[0], cell: null }],
+    gear: starterGear(), infrastructure: starterInfra(),
+  });
 });
 
 test('portable and local saves preserve upgraded light, mounted radar ownership, and drill charge', async () => {
   const store = openStore();
   const state = snapshot();
-  state.vehicles = [{ id: 'deep', x: 60, y: -61, facing: 1, cargo: {} }];
+  state.vehicles = [{ id: 'deep', x: 60, y: -61, facing: 1, cargo: {}, cell: null }];
   state.mounted = 0;
   state.gear = {
     light: 'industrial', lights: ['basic', 'industrial'],
@@ -310,8 +325,8 @@ test('a mounted vehicle and its full cargo survive local and portable saves', as
   const store = openStore();
   const state = snapshot();
   state.vehicles = [
-    { id: 'mini', x: 49.75, y: -23, facing: -1, cargo: { dirt: 52, copper: 8 } },
-    { id: 'muncher', x: 311.25, y: -32, facing: 1, cargo: {} },
+    { id: 'mini', x: 49.75, y: -23, facing: -1, cargo: { dirt: VEHICLES.mini.cargo - 8, copper: 8 }, cell: null },
+    { id: 'muncher', x: 311.25, y: -32, facing: 1, cargo: {}, cell: null },
   ];
   state.mounted = 0;
   await store.save(state);
@@ -320,11 +335,14 @@ test('a mounted vehicle and its full cargo survive local and portable saves', as
 });
 
 test('pre-Stage-8 saves get an empty recovery locker and bootstrap the latest known quake', () => {
-  const old = snapshot();
+  const old = stageFourSnapshot();
   old.gameVersion = '0.7.0';
   delete old.world.events;
   delete old.recovery;
-  assert.deepEqual(validateSave(old), { ...old, world: { ...old.world, events: [] }, recovery: {} });
+  assert.deepEqual(validateSave(old), {
+    ...old, version: SAVE_VERSION, gameVersion: GAME_VERSION,
+    world: { ...old.world, events: [] }, recovery: {}, infrastructure: starterInfra(),
+  });
 
   old.world.generation = 4;
   old.world.lastEarthquakeAt = Date.UTC(2026, 0, 3);
@@ -344,7 +362,7 @@ test('quake history, the schedule, and recovered kits and materials survive tran
   state.world.generation = 4;
   state.world.lastEarthquakeAt = Date.UTC(2026, 1, 4);
   state.world.nextEarthquakeAt = Date.UTC(2026, 2, 20);
-  state.recovery = { crate: 1, copper: 4, copper_ingot: 2 };
+  state.recovery = { crate: 1, copper: 4, copper_ingot: 2, copper_cable: 3 };
   await store.save(state);
   assert.deepEqual(await store.load(), state);
   assert.deepEqual(await openStore().import((await store.export()).text), state);
@@ -374,11 +392,13 @@ test('invalid earthquake records and recovered items cannot replace a save', asy
 });
 
 test('pre-Stage-9 saves keep their world progress and gain an empty research ledger', () => {
-  const old = snapshot();
+  const old = stageFourSnapshot();
   old.gameVersion = '0.8.0';
   old.recovery = { crate: 1 };
   delete old.research;
-  assert.deepEqual(validateSave(old), { ...old, research: starterResearch() });
+  assert.deepEqual(validateSave(old), {
+    ...old, version: SAVE_VERSION, gameVersion: GAME_VERSION, research: starterResearch(), infrastructure: starterInfra(),
+  });
 });
 
 test('research ownership, points and redeemed codes survive storage and portable copies', async () => {
@@ -428,7 +448,7 @@ test('invalid vehicle and cargo imports leave the current save unchanged', async
     { vehicles: null }, { vehicles: [{ ...machine, id: 'constructor' }] },
     { vehicles: [{ ...machine, x: Infinity }] }, { vehicles: [{ ...machine, x: 4096 * 24 }] },
     { vehicles: [{ ...machine, y: 1200 * 24 }] }, { vehicles: [{ ...machine, facing: 0 }] },
-    { vehicles: [{ ...machine, cargo: { copper: 8, dirt: 53 } }] },
+    { vehicles: [{ ...machine, cargo: { copper: 8, dirt: VEHICLES.mini.cargo - 7 } }] },
     { vehicles: [{ ...machine, cargo: { copper: -1 } }] },
     { vehicles: [{ ...machine, cargo: { copper_ingot: 1 } }] },
     { vehicles: [machine], mounted: 1 }, { vehicles: [machine], mounted: '0' }, { mounted: 0 },
@@ -457,7 +477,7 @@ test('release-only writes and empty-stack cleanup preserve the previous recovery
   const stageNine = openStore(storage);
   const opening = snapshot('release-update');
   opening.gameVersion = '0.9.0';
-  opening.vehicles = [{ id: 'mini', x: 52, y: -23, facing: 1, cargo: { copper: 8 } }];
+  opening.vehicles = [{ id: 'mini', x: 52, y: -23, facing: 1, cargo: { copper: 8 }, cell: null }];
   opening.research = { points: 3, unlocked: ['field_surveys'], redeemed: [makeReadingCode(8, 'BOOKA001')] };
   await stageNine.save(opening);
   const active = { ...opening, inventory: { ...opening.inventory, copper: 0 }, player: { ...opening.player, x: 113 } };
@@ -511,4 +531,115 @@ test('terrain validation rejects invalid coordinates and duplicate edits', () =>
     state.world.edits = edits;
     assert.throws(() => validateSave(state), { code: 'invalid-save' });
   }
+});
+
+test('Deepworks migrates the former tool, rig, and research state while retaining the raw schema four save', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const active = stageFourSnapshot('before-deepworks');
+  active.ownedPicks = ['tool', 'iron_pick', 'electric'];
+  active.equippedPick = 'electric';
+  active.vehicles = [{ id: 'deep', x: 65, y: -61, facing: 1, cargo: { copper: 4 } }];
+  active.mounted = 0;
+  active.gear.energy = 37.25;
+  active.research = {
+    points: 17,
+    unlocked: ['heavy_excavation', 'mantle_excavation', 'freight_handling', 'field_surveys'],
+    redeemed: [makeReadingCode(5, 'DEEPBOOK')],
+  };
+  const rolling = stageFourSnapshot('last-checkpoint');
+  const older = stageThreeSnapshot('earlier-migration');
+  storage.setItem(store.localKey, JSON.stringify({ format: 1, saves: { active, rolling, 'migration-v3': older } }));
+
+  const migrated = await store.load();
+  assert.deepEqual(migrated, {
+    ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION, infrastructure: starterInfra(),
+    vehicles: [{ ...active.vehicles[0], cell: null }],
+    research: { ...active.research, unlocked: [
+      ...active.research.unlocked, 'industrial_excavation', 'earthbreaker_licence', 'freight_storage', 'industrial_lighting',
+    ] },
+  });
+  const persisted = JSON.parse(storage.getItem(store.localKey)).saves;
+  assert.deepEqual(persisted['migration-v4'], active);
+  assert.deepEqual(persisted['migration-v3'], older);
+  assert.deepEqual(persisted.rolling, rolling);
+  assert.deepEqual(await store.backup('migration'), migrated);
+  assert.deepEqual(await store.backup('migration-v4'), migrated);
+  assert.deepEqual(await store.backup('migration-v3'), validateSave(older));
+  assert.deepEqual(await openStore().import(JSON.stringify(active)), migrated);
+  assert.deepEqual(validateSave({ ...migrated, research: active.research }).research, active.research);
+});
+
+function poweredSnapshot() {
+  const state = snapshot('deepworks-power');
+  const machine = state.factory[0];
+  state.factory.push(
+    { ...machine, id: 'generator', x: 9, buffer: [], fuel: 23 },
+    { ...machine, id: CHARGERS.charge_small.id, x: 10, buffer: [] },
+    { ...machine, id: LIFTS.lift_atlas.id, x: 13, buffer: [] },
+    { ...machine, id: LIFTS.lift_atlas.id, x: 13, y: 15, buffer: [] },
+  );
+  state.vehicles = [{ id: 'heavy', x: 49.75, y: -42, facing: -1, cargo: { dirt: 22 }, cell: 2 }];
+  state.mounted = 0;
+  const world = new World(state.world.seed, state.world);
+  for (let x = 13; x < 19; x++) for (let y = -1; y <= 15; y++) world.set(x, y, MAT.AIR);
+  state.world = world.snapshot();
+  state.infrastructure = {
+    initialized: true,
+    links: [{ id: CABLES.copper_cable.id, from: { x: 9, y: -1 }, to: { x: 10, y: -1 } }],
+    cells: [
+      { id: 1, type: BATTERIES.small_battery.id, charge: 15.625 },
+      { id: 2, type: BATTERIES.vehicle_battery_plus.id, charge: 941.75 },
+      { id: 3, type: BATTERIES.small_battery_plus.id, charge: 87.5 },
+    ],
+    handCell: 1,
+    charging: [{ x: 10, y: -1, cell: 3 }],
+    transit: { x: 13, fromY: -1, toY: 15 },
+  };
+  return state;
+}
+
+test('Deepworks infrastructure, exact battery charges, and shaft travel survive local and portable saves', async () => {
+  const state = poweredSnapshot();
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  assert.deepEqual(await store.save(state), state);
+  assert.deepEqual(await openStore(storage).load(), state);
+  assert.deepEqual(await openStore().import((await store.export()).text), state);
+});
+
+test('invalid Deepworks references and incompatible batteries cannot replace a save', async () => {
+  const state = poweredSnapshot();
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  await store.save(state);
+  const stored = storage.getItem(store.localKey);
+  const [link] = state.infrastructure.links;
+  const [hand, vehicle, queued] = state.infrastructure.cells;
+  const [charge] = state.infrastructure.charging;
+  const [rig] = state.vehicles;
+  for (const fields of [
+    { initialized: 'yes' }, { links: null }, { links: [{ ...link, id: 'constructor' }] },
+    { links: [{ ...link, to: { x: 11, y: -1 } }] }, { links: [{ ...link, to: link.from }] },
+    { links: [link, { ...link, from: link.to, to: link.from }] },
+    { cells: [hand, hand, vehicle, queued] }, { cells: [{ ...hand, id: 0 }, vehicle, queued] },
+    { cells: [{ ...hand, type: 'constructor' }, vehicle, queued] },
+    { cells: [{ ...hand, charge: BATTERIES.small_battery.capacity + 0.1 }, vehicle, queued] },
+    { cells: [hand, { ...vehicle, type: BATTERIES.vehicle_battery.id, charge: 800 }, queued] },
+    { handCell: 99 }, { handCell: 2 }, { charging: null }, { charging: [charge, charge] },
+    { charging: [{ ...charge, cell: 1 }] }, { charging: [{ ...charge, cell: 2 }] },
+    { charging: [{ ...charge, x: 11 }] }, { transit: { x: 13, fromY: -1, toY: -1 } },
+    { transit: { x: 12, fromY: -1, toY: 15 } }, { transit: { x: 13, fromY: -1, toY: 1200 } },
+  ]) {
+    await assert.rejects(store.import({ ...state, infrastructure: { ...state.infrastructure, ...fields } }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
+  for (const vehicles of [[{ ...rig, cell: 0 }], [{ ...rig, cell: 1 }], [{ ...rig, cell: 999 }], [rig, { ...rig, x: 179 }]]) {
+    await assert.rejects(store.import({ ...state, vehicles }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
+  const narrowLifts = state.factory.map(machine => machine.id === LIFTS.lift_atlas.id
+    ? { ...machine, id: LIFTS.lift_personnel.id } : machine);
+  await assert.rejects(store.import({ ...state, factory: narrowLifts }), { code: 'invalid-save' });
+  assert.equal(storage.getItem(store.localKey), stored);
 });

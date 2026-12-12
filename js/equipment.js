@@ -37,33 +37,38 @@ export const TOOLS = {
 
 export const VEHICLES = {
   mini: {
-    id: 'mini', name: 'Mini Muncher', cost: 180, research: 0, width: 42, height: 23, speed: 112, hardness: 2, cargo: 60,
-    light: 140, drillSpeed: 2.2, color: '#dfa954',
+    id: 'mini', name: 'Muncher MK I', cost: 150_000, research: 0, width: 42, height: 23, speed: 120, hardness: 2, cargo: 100,
+    light: 140, drillSpeed: 2.3, driveEnergy: 0.9, cutEnergy: 1.7, batteryTier: 1, color: '#dfa954',
     description: 'A compact crawler with a two-direction cutter and a small ore hopper.',
   },
   muncher: {
-    id: 'muncher', name: 'Muncher', cost: 440, research: 0, width: 52, height: 32, speed: 118, hardness: 3, cargo: 130,
-    light: 167, drillSpeed: 2.7, color: '#cf9050',
-    description: 'A taller crawler for garage-sized drives, with a quartz-rated cutter.',
+    id: 'muncher', name: 'Muncher MK II', cost: 450_000, research: 0, width: 52, height: 32, speed: 128, hardness: 3, cargo: 220,
+    light: 174, drillSpeed: 2.9, driveEnergy: 1.2, cutEnergy: 2.5, batteryTier: 1, color: '#cf9050',
+    description: 'A taller crawler with a quartz-rated cutter and a larger hopper.',
   },
   heavy: {
-    id: 'heavy', name: 'Heavy Muncher', cost: 1010, research: 0, width: 62, height: 42, speed: 125, hardness: 4, cargo: 250,
-    light: 193, drillSpeed: 3.2, color: '#d78559',
-    description: 'A heavily braced frame and large hopper for working long gold-bearing drives.',
+    id: 'heavy', name: 'Burrower', cost: 1_200_000, research: 0, width: 62, height: 42, speed: 140, hardness: 4, cargo: 440,
+    light: 202, drillSpeed: 3.5, driveEnergy: 1.8, cutEnergy: 3.3, batteryTier: 2, diagonal: true, color: '#d78559',
+    description: 'A braced mining rig with an articulated cutter for diagonal tunnels.',
   },
   industrial: {
-    id: 'industrial', name: 'Industrial Excavator', cost: 2100, research: 10, width: 72, height: 52, speed: 130, hardness: 5, cargo: 440,
-    light: 220, drillSpeed: 3.7, color: '#75a9a0',
-    description: 'A wide industrial cutter that carves service tunnels through titanium strata.',
+    id: 'industrial', name: 'Rockjaw', cost: 3_500_000, research: 10, width: 72, height: 52, speed: 150, hardness: 5, cargo: 900,
+    light: 234, drillSpeed: 4.1, driveEnergy: 2.2, cutEnergy: 4.7, batteryTier: 2, diagonal: true, color: '#75a9a0',
+    description: 'A wide industrial cutter for service tunnels through titanium strata.',
   },
   deep: {
-    id: 'deep', name: 'Deep Excavator', cost: 4450, research: 18, width: 84, height: 61, speed: 134, hardness: 7, cargo: 720,
-    light: 260, drillSpeed: 4.2, color: '#73a2ba', scanner: 'radar',
-    description: 'Deep-rated floodlights and cutters for crystal fields. Supports mounted radar.',
+    id: 'deep', name: 'Behemoth', cost: 12_000_000, research: 18, width: 84, height: 61, speed: 164, hardness: 7, cargo: 1650,
+    light: 274, drillSpeed: 4.8, driveEnergy: 3.1, cutEnergy: 6.2, batteryTier: 2, diagonal: true, color: '#73a2ba', scanner: 'radar',
+    description: 'Deep-rated floodlights and cutters for crystal fields, with mounted radar support.',
+  },
+  leviathan: {
+    id: 'leviathan', name: 'Leviathan', cost: 50_000_000, research: 24, width: 98, height: 69, speed: 178, hardness: 8, cargo: 2900,
+    light: 312, drillSpeed: 5.5, driveEnergy: 3.8, cutEnergy: 8.5, batteryTier: 3, diagonal: true, color: '#8b94cd', scanner: 'radar',
+    description: 'A deep crawler with a wide cutter and an extended ore hopper for long excavation runs.',
   },
   earthbreaker: {
-    id: 'earthbreaker', name: 'Earthbreaker', cost: 9100, research: 30, width: 110, height: 77, speed: 140, hardness: 8, cargo: 1200,
-    light: 300, drillSpeed: 4.9, color: '#a29ac5', scanner: 'deep',
+    id: 'earthbreaker', name: 'Worldeater', cost: 250_000_000, research: 30, width: 110, height: 77, speed: 192, hardness: 8, cargo: 4700,
+    light: 350, drillSpeed: 6.4, driveEnergy: 4.9, cutEnergy: 10.8, batteryTier: 3, diagonal: true, color: '#a29ac5', scanner: 'deep',
     description: 'A cavern-scale excavation rig built for exotic formations and deep radar.',
   },
 };
@@ -93,7 +98,7 @@ export function createVehicle(id, x, y) {
   if (!model) return null;
   return {
     id, x, y, width: model.width, height: model.height, vx: 0, vy: 0, facing: 1, grounded: false,
-    cargo: {}, active: false, work: [], trackPhase: 0, drillPhase: 0, drillDirection: 'right', blockReason: '',
+    cargo: {}, active: false, work: [], trackPhase: 0, drillPhase: 0, drillDirection: 'right', drillDiagonal: false, blockReason: '',
   };
 }
 
@@ -176,8 +181,19 @@ function cuttingFace(vehicle, world, drillDirection) {
   return cells;
 }
 
+function setBlockReason(vehicle, reason, hooks) {
+  if (reason && reason !== vehicle.blockReason) hooks.onBlocked?.(reason);
+  vehicle.blockReason = reason;
+}
+
 function cut(vehicle, model, world, dt, hooks) {
   const face = cuttingFace(vehicle, world, vehicle.drillDirection);
+  if (vehicle.drillDiagonal) {
+    const side = cuttingFace(vehicle, world, vehicle.facing < 0 ? 'left' : 'right');
+    for (const cell of side) {
+      if (!face.some(({ tx, ty }) => tx === cell.tx && ty === cell.ty)) face.push(cell);
+    }
+  }
   const next = [];
   let loaded = cargoCount(vehicle);
   let reason = '';
@@ -216,22 +232,34 @@ function cut(vehicle, model, world, dt, hooks) {
   }
 
   vehicle.work = next;
-  if (reason && reason !== vehicle.blockReason) hooks.onBlocked?.(reason);
-  vehicle.blockReason = reason;
+  setBlockReason(vehicle, reason, hooks);
   return face.length > 0;
 }
 
 function updateChassis(vehicle, model, input, dt, world, hooks) {
-  const steer = Math.max(-1, Math.min(1, input.x || 0));
+  const requestedSteer = Math.max(-1, Math.min(1, input.x || 0));
+  const requestedCut = Boolean(input.mine);
+  const requestedDescent = requestedCut && input.y > 0.2;
+  const energyRate = (requestedSteer || requestedDescent ? model.driveEnergy : 0) + (requestedCut ? model.cutEnergy : 0);
+  const powered = energyRate === 0 || !hooks.useEnergy || hooks.useEnergy(energyRate * dt);
+  const steer = powered ? requestedSteer : 0;
+  const descending = powered && requestedDescent;
+  vehicle.active = powered && requestedCut;
   if (steer) vehicle.facing = Math.sign(steer);
-  const descending = vehicle.active && input.y > 0.2;
+  vehicle.drillDiagonal = Boolean(descending && model.diagonal && Math.abs(steer) > 0.2);
   vehicle.drillDirection = descending ? 'down' : vehicle.facing < 0 ? 'left' : 'right';
+  if (!vehicle.active) {
+    vehicle.work = [];
+    setBlockReason(vehicle, powered ? '' : 'energy', hooks);
+  }
   const cutting = vehicle.active && cut(vehicle, model, world, dt, hooks);
-  const horizontalSpeed = model.speed * (descending ? 0.21 : cutting ? 0.35 : vehicle.active ? 0.68 : 1);
+  const feedFactor = cutting ? 0.3 : 0.62;
+  const driveFactor = cutting ? 0.35 : vehicle.active ? 0.68 : 1;
+  const horizontalSpeed = model.speed * (vehicle.drillDiagonal ? feedFactor : descending ? 0.21 : driveFactor);
   const lastX = vehicle.x;
   const lastY = vehicle.y;
 
-  vehicle.vx = approach(vehicle.vx, steer * horizontalSpeed, dt * (cutting ? 520 : 780));
+  vehicle.vx = powered ? approach(vehicle.vx, steer * horizontalSpeed, dt * (cutting ? 520 : 780)) : 0;
   if (moveAxis(vehicle, world, 'x', vehicle.vx * dt)) {
     vehicle.vx = 0;
     const nextX = vehicle.x + vehicle.facing * 3;
@@ -243,8 +271,7 @@ function updateChassis(vehicle, model, input, dt, world, hooks) {
   }
 
   if (descending) {
-    const feed = model.speed * (cutting ? 0.3 : 0.62);
-    vehicle.vy = approach(vehicle.vy, feed, 1000 * dt);
+    vehicle.vy = approach(vehicle.vy, model.speed * feedFactor, 1000 * dt);
   } else {
     vehicle.vy = Math.min(430, vehicle.vy + GRAVITY * dt);
   }
@@ -264,11 +291,6 @@ export function stepVehicle(vehicle, input, dt, world, hooks = {}) {
   // Frame stalls never become a single large movement or excavation step.
   const elapsed = Math.min(dt, 0.05);
   const passes = Math.ceil(elapsed * 120);
-  vehicle.active = Boolean(input.mine);
-  if (!vehicle.active) {
-    vehicle.work = [];
-    vehicle.blockReason = '';
-  }
   for (let i = 0; i < passes; i++) updateChassis(vehicle, model, input, elapsed / passes, world, hooks);
   const work = vehicle.work[0];
   if (work) hooks.onWork?.(work.tx, work.ty, work.materialId, work.progress);

@@ -27,6 +27,19 @@ function assertVehicleClear(vehicle, world) {
   }
 }
 
+test('the published rig catalogue preserves existing chassis and adds Leviathan', () => {
+  assert.deepEqual(Object.values(VEHICLES).map(({ id, name, cost, width, height, batteryTier }) =>
+    [id, name, cost, width, height, batteryTier]), [
+    ['mini', 'Muncher MK I', 150_000, 42, 23, 1],
+    ['muncher', 'Muncher MK II', 450_000, 52, 32, 1],
+    ['heavy', 'Burrower', 1_200_000, 62, 42, 2],
+    ['industrial', 'Rockjaw', 3_500_000, 72, 52, 2],
+    ['deep', 'Behemoth', 12_000_000, 84, 61, 2],
+    ['leviathan', 'Leviathan', 50_000_000, 98, 69, 3],
+    ['earthbreaker', 'Worldeater', 250_000_000, 110, 77, 3],
+  ]);
+});
+
 test('crawler progressively clears a seam while maintaining continuous collision-safe travel', () => {
   const world = terrain((x, y) => y >= 0 || (y >= -2 && x >= 2) ? MAT.SOFT_STONE : AIR);
   const vehicle = createVehicle('mini', 0, -VEHICLES.mini.height);
@@ -90,6 +103,69 @@ test('crawler respects hard ground, protected infrastructure, and a full hopper'
   assert.deepEqual(drillAt(MAT.GRANITE), ['hardness']);
   assert.deepEqual(drillAt(MAT.DIRT, vehicle => { vehicle.cargo.dirt = VEHICLES.mini.cargo; }), ['cargo']);
   assert.deepEqual(drillAt(MAT.DIRT, null, () => false), ['protected']);
+});
+
+test('an articulated cutter works nearest front and floor cells during diagonal travel', () => {
+  const world = terrain((x, y) => y >= 0 || (y >= -2 && x >= 3) ? MAT.SOFT_STONE : AIR);
+  const model = VEHICLES.heavy;
+  const vehicle = createVehicle(model.id, 0, -model.height);
+  const diagonal = { x: 1, y: 1, mine: true };
+  stepVehicle(vehicle, diagonal, frame, world);
+  assert.equal(vehicle.drillDiagonal, true);
+  assert.ok(vehicle.work.some(cell => cell.tx === 3 && cell.ty < 0 && cell.progress > 0));
+  assert.ok(vehicle.work.some(cell => cell.ty === 0 && cell.tx < 3 && cell.progress > 0));
+  assert.equal(world.get(3, -1), MAT.SOFT_STONE);
+
+  for (let i = 0; i < 180; i++) {
+    const { x, y } = vehicle;
+    stepVehicle(vehicle, diagonal, frame, world);
+    assert.ok(vehicle.x >= x && vehicle.y >= y);
+    assert.ok(Math.hypot(vehicle.x - x, vehicle.y - y) <= model.speed * frame + 0.05);
+    assertVehicleClear(vehicle, world);
+  }
+  assert.ok(vehicle.x > TILE * 3 && vehicle.y > TILE * 2);
+  assert.equal(world.get(3, -1), AIR);
+  assert.equal(world.get(1, 0), AIR);
+  assert.ok(cargoCount(vehicle) > 8);
+  stepVehicle(vehicle, { x: 1, y: 0, mine: true }, frame, world);
+  assert.equal(vehicle.drillDiagonal, false);
+});
+
+test('battery draw distinguishes driving, cutting, combined descent, and idle', () => {
+  const world = terrain((x, y) => y >= 0 ? MAT.DIRT : AIR);
+  const model = VEHICLES.mini;
+  const vehicle = createVehicle(model.id, 1, -model.height);
+  let used = 0;
+  const hooks = { useEnergy(amount) { used += amount; return true; } };
+  for (const [input, rate] of [
+    [{}, 0], [{ x: 1 }, model.driveEnergy], [{ mine: true }, model.cutEnergy],
+    [{ x: 1, mine: true }, model.driveEnergy + model.cutEnergy],
+    [{ y: 1, mine: true }, model.driveEnergy + model.cutEnergy], [{}, 0],
+  ]) {
+    const before = used;
+    stepVehicle(vehicle, input, frame, world, hooks);
+    assert.ok(Math.abs((used - before) - rate * frame) < 1e-10);
+  }
+});
+
+test('battery depletion stops controls but allows gravity and ground collision', () => {
+  const world = terrain((x, y) => y >= 0 ? MAT.DIRT : AIR);
+  const model = VEHICLES.mini;
+  const vehicle = createVehicle(model.id, 1, -model.height - TILE * 2);
+  vehicle.vx = 30;
+  const reasons = [];
+  const hooks = { useEnergy: () => false, onBlocked: reason => reasons.push(reason) };
+  for (let i = 0; i < 70; i++) {
+    stepVehicle(vehicle, { x: 1, y: 1, mine: true }, frame, world, hooks);
+    assertVehicleClear(vehicle, world);
+  }
+  assert.equal(vehicle.x, 1);
+  assert.equal(vehicle.y + vehicle.height, 0);
+  assert.equal(vehicle.active, false);
+  assert.equal(vehicle.grounded, true);
+  assert.deepEqual(reasons, ['energy']);
+  assert.equal(world.get(0, 0), MAT.DIRT);
+  assert.equal(cargoCount(vehicle), 0);
 });
 
 test('scanner reports approximate signatures based on capability', () => {

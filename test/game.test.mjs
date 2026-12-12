@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../js/game.js';
+import { createVehicle, VEHICLES } from '../js/equipment.js';
 import { clearLine } from '../js/player.js';
 import { TECHNOLOGIES, makeReadingCode, requiredTechnology } from '../js/research.js';
 import { MAT, TILE, World } from '../js/world.js';
@@ -35,20 +36,21 @@ test('the starter ladder supports controlled descent and return to the surface',
   assert.ok(game.player.y + game.player.height < 0);
 });
 
-test('starter mining is gradual, grants one sample, and cannot reach through ground', () => {
+test('one held mining input selects the near tile, then follows the same direction', () => {
   const game = new Game();
   const target = { x: 4.5 * TILE, y: 0.5 * TILE };
   game.setTarget(target.x, target.y + TILE);
-  advance(game, 150, { ...idle, mine: true });
-  assert.equal(game.stats.mined, 0);
-  game.setTarget(target.x, target.y);
   advance(game, 12, { ...idle, mine: true });
   assert.ok(game.mining.progress > 0 && game.mining.progress < 1);
+  assert.equal(game.mining.ty, 0);
   assert.notEqual(game.world.get(4, 0), MAT.AIR);
-  advance(game, 130, { ...idle, mine: true });
+  assert.notEqual(game.world.get(4, 1), MAT.AIR);
+  advance(game, 33, { ...idle, mine: true });
   assert.equal(game.world.get(4, 0), MAT.AIR);
-  assert.equal(game.stats.mined, 1);
-  assert.equal(game.sampleCount, 1);
+  assert.notEqual(game.world.get(4, 1), MAT.AIR);
+  advance(game, 110, { ...idle, mine: true });
+  assert.equal(game.world.get(4, 1), MAT.AIR);
+  assert.ok(game.sampleCount >= 2);
   assert.ok(game.particles.length <= 150);
 });
 
@@ -63,7 +65,7 @@ test('hardness and reach gates preserve blocks and sample counts', () => {
   game.setTarget(10.5 * TILE, 0.5 * TILE);
   advance(game, 260, { ...idle, mine: true });
   assert.notEqual(game.world.get(10, 0), MAT.AIR);
-  assert.equal(game.sampleCount, 0);
+  assert.equal(game.world.get(4, 0), MAT.GRANITE);
 });
 
 test('mining rays account for thin corner intersections between tiles', () => {
@@ -87,10 +89,11 @@ test('excavation, player position and sample stacks survive reload', () => {
   advance(game, 120, { ...idle, mine: true });
   const copy = new Game(JSON.parse(JSON.stringify(game.snapshot())));
   assert.equal(copy.world.get(4, 0), MAT.AIR);
-  assert.equal(copy.sampleCount, 1);
+  assert.ok(copy.sampleCount > 0);
+  assert.equal(copy.sampleCount, game.sampleCount);
   assert.equal(copy.player.x, game.player.x);
   assert.equal(copy.player.y, game.player.y);
-  assert.equal(copy.stats.mined, 1);
+  assert.equal(copy.stats.mined, game.stats.mined);
   assert.equal(copy.stats.deepest, game.stats.deepest);
   assert.equal(copy.time, 0);
 });
@@ -178,16 +181,21 @@ test('processing progresses only with active updates and processed output sells 
 });
 
 test('a purchased rig excavates, saves its cargo, and transfers it once', () => {
-  const game = new Game({ credits: 200 });
+  const game = new Game({ credits: VEHICLES.mini.cost + 20 });
   assert.equal(game.buyRig('mini').ok, false);
   game.player.x = 1146;
   assert.equal(game.buyRig('mini').ok, true);
   assert.equal(game.credits, 20);
   const [rig] = game.vehicles;
   game.player.x = rig.x;
+  game.player.y = rig.y + rig.height - game.player.height;
   assert.equal(game.board(rig), true);
+  const cell = game.infrastructure.cell(rig.cell);
+  const initialCharge = cell.charge;
+  advance(game, 100, idle);
+  assert.equal(cell.charge, initialCharge);
   advance(game, 170, { ...idle, y: 1, mine: true });
-  assert.ok(rig.y > 0);
+  assert.ok(cell.charge < initialCharge);
   const restored = new Game(game.snapshot());
   assert.equal(restored.rig.id, 'mini');
   assert.ok(Object.values(restored.rig.cargo).some(value => value > 0));
@@ -216,11 +224,13 @@ test('survey gear widens the headlamp and shows time-limited, approximate return
   game.player.x = -186;
   assert.equal(game.buySurveyGear('scanner', 'radar').ok, false);
   assert.equal(game.redeemCode(makeReadingCode(60, 'TEST0007')).ok, true);
+  game.player.x = 1333;
   function study(id) {
     for (const required of TECHNOLOGIES[id].requires) study(required);
     if (!game.research.unlocked.includes(id)) assert.equal(game.researchTech(id).ok, true);
   }
   study(requiredTechnology('scanner', 'radar').id);
+  game.player.x = -186;
   assert.equal(game.buySurveyGear('scanner', 'radar').ok, true);
   assert.match(game.scanTerrain().reason, /rated/);
   const restored = new Game(game.snapshot());
@@ -235,16 +245,83 @@ test('reading rewards persist and research unlocks paid equipment without conver
   const code = makeReadingCode(15, 'BOOK0015');
   assert.equal(game.redeemCode(code).ok, true);
   assert.equal(game.credits, 1500);
+  assert.match(game.researchTech('deep_hand_tools').reason, /Research Center/);
+  game.player.x = 1333;
   assert.equal(game.researchTech('powered_cutting').ok, false);
   assert.equal(game.researchTech('deep_hand_tools').ok, true);
   assert.equal(game.researchTech('powered_cutting').ok, true);
   assert.equal(game.research.points, 1);
+  game.player.x = -1715;
   assert.equal(game.buyPick('electric').ok, true);
   assert.equal(game.credits, 0);
   const restored = new Game(game.snapshot());
   assert.equal(restored.pick.id, 'electric');
   assert.equal(restored.redeemCode(code.toLowerCase()).ok, false);
   assert.equal(restored.research.points, 1);
+});
+
+test('dragged cable actively charges a depleted battery and removal recovers the cable', () => {
+  const game = new Game({ inventory: { generator: 1, charge_small: 1, copper_cable: 1, coal: 1 } });
+  assert.equal(game.factory.place('generator', 6, -1, 1, game.world, game.inventory).ok, true);
+  assert.equal(game.factory.place('charge_small', 7, -1, 1, game.world, game.inventory).ok, true);
+  game.factory.insert(6, -1, 'coal', 1, game.inventory);
+  const charger = game.factory.at(7, -1);
+  const cell = game.infrastructure.addCell('small_battery', 0);
+  assert.equal(game.infrastructure.chargeRequest(game, charger, cell.id).ok, true);
+  advance(game, 45);
+  assert.equal(cell.charge, 0);
+  game.selectKit('copper_cable');
+  game.setTarget(6.5 * TILE, -0.5 * TILE);
+  assert.equal(game.infrastructure.beginCable(game).ok, true);
+  game.setTarget(7.5 * TILE, -0.5 * TILE);
+  game.infrastructure.aimCable(game);
+  assert.equal(game.cablePreview.valid, true);
+  assert.equal(game.infrastructure.endCable(game).ok, true);
+  assert.equal(game.world.get(6, -1), MAT.AIR);
+  assert.equal(game.inventory.copper_cable, 0);
+  advance(game, 120);
+  assert.ok(cell.charge > 10);
+  const restored = new Game(game.snapshot());
+  assert.equal(restored.infrastructure.cell(cell.id).charge, cell.charge);
+  restored.buildMode = true;
+  restored.buildKit = 'copper_cable';
+  restored.removeMode = true;
+  restored.setTarget(6.5 * TILE, -0.5 * TILE);
+  assert.equal(restored.infrastructure.beginCable(restored).ok, true);
+  restored.setTarget(7.5 * TILE, -0.5 * TILE);
+  restored.infrastructure.aimCable(restored);
+  assert.equal(restored.infrastructure.endCable(restored).ok, true);
+  assert.equal(restored.inventory.copper_cable, 1);
+  assert.equal(restored.infrastructure.unplug(restored.factory.at(7, -1)), true);
+  assert.equal(restored.infrastructure.install(restored, cell.id).ok, true);
+  assert.ok(restored.handheldCharge > 10);
+});
+
+test('the Atlas carries the whole mounted rig to a selected station and holds it there', () => {
+  const game = new Game({ inventory: { lift_atlas: 3, generator_mk2: 1, coal: 1 } });
+  for (let x = 20; x < 26; x++) for (let y = -8; y <= 9; y++) game.world.set(x, y, MAT.AIR);
+  for (const y of [-3, 5, 9]) assert.equal(game.factory.place('lift_atlas', 20, y, 1, game.world, game.inventory).ok, true);
+  assert.equal(game.factory.place('generator_mk2', 17, -3, 1, game.world, game.inventory).ok, true);
+  game.factory.insert(17, -3, 'coal', 1, game.inventory);
+  const generator = game.factory.at(17, -3);
+  const origin = game.factory.at(20, -3);
+  assert.equal(game.network.connect('titan_cable', generator, origin, game.factory, game.world).ok, true);
+  const rig = createVehicle('earthbreaker', 20 * TILE + 17, -2 * TILE - VEHICLES.earthbreaker.height);
+  rig.cell = game.infrastructure.addCell('heavy_vehicle_battery').id;
+  rig.cargo = { copper: 4 };
+  game.vehicles.push(rig);
+  game.mounted = 0;
+  game.syncRider();
+  assert.deepEqual(game.infrastructure.liftStations(game, origin).map(station => station.y), [5, 9]);
+  assert.equal(game.infrastructure.startLift(game, origin, 5).ok, true);
+  advance(game, 30);
+  assert.ok(rig.y > -2 * TILE - rig.height);
+  const restored = new Game(game.snapshot());
+  advance(restored, 220);
+  assert.equal(restored.transit, null);
+  assert.equal(restored.rig.y + restored.rig.height, 6 * TILE);
+  assert.equal(restored.player.y + restored.player.height, 6 * TILE);
+  assert.equal(restored.rig.cargo.copper, 4);
 });
 
 test('an overdue earthquake settles the terrain and recovers buried machines without production', () => {

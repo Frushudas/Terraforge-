@@ -1,5 +1,12 @@
 # Terraforge changelog
 
+## 1.1.0 · Deepworks
+
+- Adds a touch joystick, assisted mining aim, revised mineral and equipment values, and an expanded research catalogue. Unlock licences at the new Research Center on Rustwater's east side.
+- Adds removable batteries, wired power, charging stations, powered shaft lifts, seven mining rigs, and expanded automatic mining and refining equipment.
+- Schema 5 keeps legacy saves and backups, migrates existing licences, and fits compatible batteries to previously owned powered equipment once.
+- Chromium verified the 1.0 upgrade and offline relaunch with save, cargo, licence, and battery progress preserved.
+
 ## 1.0.0 · Stage 10 release
 
 - Packages all ten development stages for deployment at a stable GitHub Pages address with a versioned offline app shell.
@@ -57,7 +64,7 @@
 
 ## Development progress
 
-The 1.0.0 build covers all ten development stages.
+Deepworks expands the systems introduced across the ten development stages.
 
 ## Known limits
 

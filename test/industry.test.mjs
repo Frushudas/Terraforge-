@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BUILD, Factory, acceptsMaterial, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
+import { CHARGERS, LIFTS, PowerNetwork } from '../js/power.js';
 import { SHOPS, quoteSale } from '../js/town.js';
-import { MAT, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
+import { MAT, MATERIALS, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
 
 function advance(factory, world, seconds, canExcavate, options) {
   for (let frame = 0; frame < seconds * 30; frame++) factory.step(1 / 30, world, canExcavate, options);
@@ -352,4 +353,87 @@ test('refining creates a distinctly priced product and efficient power lowers fu
   const exchange = SHOPS.find(shop => shop.type === 'exchange');
   const sale = quoteSale(exchange, upgraded.bag, 0, 'refined_copper');
   assert.equal(sale.credits, 2 * resourceInfo('refined_copper').value);
+  assert.equal(resourceInfo('copper').value, MATERIALS[MAT.COPPER].value);
+  assert.equal(resourceInfo('copper_ingot').value, 35);
+  assert.ok(resourceInfo('refined_crystal').value > 80 * resourceInfo('refined_copper').value);
+});
+
+test('nine miner tiers progress to full depth while preserving legacy positions', () => {
+  const ids = ['miner', 'miner_mk2', 'burrow', 'badger', 'rockjaw_miner', 'stonebreaker', 'leviathan_miner', 'abyss', 'miner_mk3'];
+  const tiers = Object.values(BUILD).filter(build => build.kind === 'miner');
+  assert.deepEqual(tiers.map(miner => miner.id), ids);
+  for (let index = 1; index < tiers.length; index++) {
+    assert.ok(tiers[index].maxDepth > tiers[index - 1].maxDepth);
+    assert.ok(tiers[index].rate < tiers[index - 1].rate);
+    assert.ok(tiers[index].cost > tiers[index - 1].cost);
+  }
+  assert.equal(BUILD.miner_mk3.maxDepth, WORLD_DEPTH);
+  const restored = new Factory([
+    { id: 'miner_mk3', x: -8, y: -2, dir: 1, output: ['copper'], progress: 0.6 },
+    { id: 'crate', x: -6, y: -2, dir: -1 },
+  ]);
+  assert.equal(restored.at(-7, -1).id, 'miner_mk3');
+  assert.equal(restored.at(-6, -2).id, 'crate');
+  assert.deepEqual(restored.at(-8, -2).output, ['copper']);
+});
+
+test('advanced extraction needs a valid cable rank and legacy machines keep local power', () => {
+  const world = new World('ranked-extraction');
+  const factory = new Factory();
+  const network = new PowerNetwork();
+  const bag = { badger: 1, generator: 1, coal: 1, crusher: 1, copper: 1 };
+  const from = { x: -11, y: -1 };
+  const to = { x: -7, y: -2 };
+  assert.equal(world.set(to.x, 0, MAT.COPPER), true);
+  assert.equal(factory.place('generator', from.x, from.y, 1, world, bag).ok, true);
+  assert.equal(factory.place('badger', to.x, to.y, 1, world, bag).ok, true);
+  assert.equal(factory.place('crusher', -10, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(from.x, from.y, 'coal', 1, bag).ok, true);
+  assert.equal(factory.insert(-10, -1, 'copper', 1, bag).ok, true);
+  const lowRank = network.connect('copper_cable', from, to, factory, world);
+  assert.equal(lowRank.ok, true);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(world.get(to.x, 0), MAT.COPPER);
+  assert.match(factory.at(to.x, to.y).status, /rank 2/);
+  assert.deepEqual(factory.at(-10, -1).output, ['crushed_copper']);
+
+  assert.equal(network.disconnect(lowRank.link), true);
+  assert.equal(network.connect('reinforced_cable', from, to, factory, world).ok, true);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(world.get(to.x, 0), MAT.AIR);
+  assert.ok(factory.at(to.x, to.y).output.includes('copper'));
+});
+
+test('chargers and lifts reserve real power only when requested', () => {
+  const world = new World('powered-devices');
+  const factory = new Factory();
+  const network = new PowerNetwork();
+  const bag = { generator: 1, charge_small: 1, lift_personnel: 1, coal: 1 };
+  const generator = factory.place('generator', -11, -1, 1, world, bag).object;
+  const charger = factory.place('charge_small', -9, -1, 1, world, bag).object;
+  const lift = factory.place('lift_personnel', -7, -1, 1, world, bag).object;
+  assert.equal(BUILD[charger.id].minCable, CHARGERS[charger.id].rank);
+  assert.equal(BUILD[lift.id].speed, LIFTS[lift.id].speed);
+  assert.equal(BUILD.cargo_lift.kind, 'belt');
+  assert.ok(factory.insert(generator.x, generator.y, 'coal', 1, bag).ok);
+  assert.ok(network.connect('copper_cable', generator, charger, factory, world).ok);
+  advance(factory, world, 1, undefined, { network });
+  assert.equal(charger.status, 'Standby');
+  assert.equal(lift.status, 'Standby');
+  assert.equal(generator.fuel, 0);
+
+  advance(factory, world, 1, undefined, { network, needsPower: machine => machine === charger || machine === lift });
+  assert.equal(charger.powered, true);
+  assert.equal(charger.status, 'Charging');
+  assert.equal(lift.powered, false);
+  assert.match(lift.status, /rank 1/);
+  assert.ok(generator.fuel > 0);
+
+  assert.ok(network.connect('copper_cable', generator, lift, factory, world).ok);
+  advance(factory, world, 1, undefined, { network, needsPower: machine => machine === lift });
+  assert.equal(charger.powered, false);
+  assert.equal(lift.active, true);
+  assert.equal(lift.status, 'Lift powered');
+  assert.deepEqual(lift.output, []);
+  assert.deepEqual(new Factory(factory.snapshot()).snapshot(), factory.snapshot());
 });

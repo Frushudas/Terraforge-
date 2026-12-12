@@ -1,6 +1,7 @@
 import { MATERIALS, TILE } from './world.js';
 import { LIGHTS, SCANNERS, TOOLS } from './equipment.js';
 import { BUILD, RESOURCE_PRODUCTS, resourceInfo } from './industry.js';
+import { BATTERIES, CABLES } from './power.js';
 
 export const FIELD_PICK = Object.freeze({
   id: 'tool', name: 'Field Pick', description: 'The starter pick for soil, shallow stone, and copper.',
@@ -37,17 +38,23 @@ export const SHOPS = Object.freeze([
   Object.freeze({
     id: 'rustwater-hardware', name: 'Frame & Rail', type: 'construction', district: 'Rustwater Outpost',
     x: 620, y: -93, w: 158, h: 93, doorX: 699, kits: Object.freeze(['ladder', 'block', 'platform', 'lamp', 'crate',
-      'reinforcement', 'reinforcement_2', 'reinforcement_3', 'reinforcement_4', 'reinforcement_5']),
+      'reinforcement', 'reinforcement_2', 'reinforcement_3', 'reinforcement_4', 'reinforcement_5', ...Object.keys(CABLES)]),
+    batteries: Object.freeze(Object.keys(BATTERIES)),
   }),
   Object.freeze({
     id: 'rustwater-machinery', name: 'Foundry Supply', type: 'machinery', district: 'Rustwater Outpost',
     x: 840, y: -110, w: 178, h: 110, doorX: 929, kits: Object.freeze(['miner', 'belt', 'crusher', 'furnace', 'crate', 'generator',
-      'belt_fast', 'belt_vertical', 'splitter', 'sorter', 'cargo_lift']),
+      'belt_fast', 'belt_vertical', 'splitter', 'sorter', 'cargo_lift',
+      'charge_small', 'charge_vehicle', 'charge_rapid', 'lift_personnel', 'lift_cargo']),
   }),
   Object.freeze({
     id: 'rustwater-rigs', name: 'Rig Works', type: 'vehicle', district: 'Rustwater Outpost',
     x: 1070, y: -108, w: 166, h: 108, doorX: 1153,
-    rigs: Object.freeze(['mini', 'muncher', 'heavy', 'industrial', 'deep', 'earthbreaker']),
+    rigs: Object.freeze(['mini', 'muncher', 'heavy', 'industrial', 'deep', 'leviathan', 'earthbreaker']),
+  }),
+  Object.freeze({
+    id: 'rustwater-research', name: 'Research Center', type: 'research', district: 'Rustwater Outpost',
+    x: 1254, y: -113, w: 172, h: 113, doorX: 1340, research: true,
   }),
   Object.freeze({
     id: 'highland-outfitter', name: 'Highland Forge', type: 'outfitter', district: 'Highland Junction',
@@ -61,7 +68,8 @@ export const SHOPS = Object.freeze([
   Object.freeze({
     id: 'highland-machinery', name: 'Mill Supply', type: 'machinery', district: 'Highland Junction',
     x: -1351, y: -97, w: 74, h: 97, doorX: -1314,
-    kits: Object.freeze(['miner_mk2', 'miner_mk3', 'crusher_mk2', 'furnace_mk2', 'refinery', 'warehouse', 'generator_mk2', 'battery']),
+    kits: Object.freeze(['miner_mk2', 'burrow', 'badger', 'rockjaw_miner', 'stonebreaker', 'leviathan_miner', 'abyss', 'miner_mk3',
+      'crusher_mk2', 'furnace_mk2', 'refinery', 'warehouse', 'generator_mk2', 'battery', 'charge_heavy', 'charge_ultra', 'lift_atlas']),
   }),
 ]);
 
@@ -132,9 +140,9 @@ export function quotePurchase(shop, id, credits, ownedPicks) {
 
 export function quoteKits(shop, id, amount, credits, inventory) {
   const supplier = registeredShop(shop);
-  if (!supplier?.kits?.includes(id) || !Object.hasOwn(BUILD, id)) return failure('This shop does not carry that kit.');
+  const item = BUILD[id] ?? CABLES[id];
+  if (!supplier?.kits?.includes(id) || !item) return failure('This shop does not carry that kit.');
   if (amount !== 1 && amount !== 5) return failure('Choose one kit or a pack of five.');
-  const item = BUILD[id];
   const cost = item.cost * amount;
   if (!validCredits(credits) || credits < cost) return failure('More Credits are required for these supplies.');
   const count = held(inventory, id) + amount;

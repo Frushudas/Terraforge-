@@ -2,11 +2,11 @@
 
 Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to download the current world, or **Pause → Import Save** to load it on another device. Import validates the file before replacing the active world and keeps the previous world as a recovery point.
 
-## Schema 4
+## Schema 5
 
 | Field | Contents |
 | --- | --- |
-| `version` | Portable save schema version, currently `4` |
+| `version` | Portable save schema version, currently `5` |
 | `gameVersion` | Game release that wrote the save |
 | `worldGenerationVersion` | Algorithm for regenerating unchanged cells, currently `1` |
 | `world` | Seed, geological generation, sparse terrain edits and reinforcement, and earthquake dates |
@@ -18,9 +18,10 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | `equippedPick` | Identifier of the currently equipped pickaxe |
 | `factory` | Placed machines, orientations, buffered materials, process progress, and remaining fuel |
 | `kitGranted` | Whether the world has received its one-time construction starter kit |
-| `vehicles` | Optional list of purchased rigs with model identifiers, positions, facing, and cargo |
+| `vehicles` | Purchased rigs with model identifiers, positions, facing, cargo, and fitted cell serials |
 | `mounted` | Optional index into `vehicles`, or `null` when the player is on foot |
-| `gear` | Optional equipment state. `light` and `scanner` identify equipped devices, `lights` and `scanners` list owned devices, and `energy` stores the handheld drill battery charge. |
+| `gear` | Equipped and owned lights and scanners, plus the handheld charge percentage |
+| `infrastructure` | Cable links, owned battery cells and their charge, handheld cell assignment, charger queue, and current lift trip |
 | `recovery` | Optional map of item identifiers to counts awaiting collection after a quake |
 | `research` | Optional Research Point balance, unlocked technology identifiers, and redeemed reading-code history |
 | `settings` | Control mode, audio toggle, and volume |
@@ -32,6 +33,8 @@ Reinforcement uses the same chunk and cell-index pairs with a bracing tier in pl
 
 Factory progress resumes from saved machine state during active play. The elapsed time between game sessions never advances production.
 
+Each battery has a positive serial, model, and charge. A cell can be fitted to one device or queued at one charger. Cable links record machine tile anchors, and an active lift trip records the matching station endpoints.
+
 ## Storage and recovery
 
 The game stores saves in IndexedDB and falls back to local storage when IndexedDB is unavailable. A commit can hold the active world and separate recovery copies for the previous write, a replaced world, and the original pre-migration save. Choose **Pause → Restore Backup** to select a recovery point. Use a portable export before clearing browser site data.
@@ -40,6 +43,6 @@ Browser saves belong to the site origin and the game's directory within it. Upda
 
 ## Migrations
 
-The loader supports schema 1, 2, and 3 saves. It validates the saved fields, keeps the original as a migration backup, and applies defaults for newer fields. Saves from before Stage 3 begin with zero Credits, zero samples sold, and the Field Pick owned and equipped. Saves from before Stage 4 begin with no placed machines or construction totals and receive the one-time kit. Saves written before Stage 6 begin with an empty rig list and the player on foot. Saves without Stage 7 equipment start with the original lamp and a full drill battery. If validation fails, the loader preserves the old data and opens the recovery menu. A save from an unsupported newer schema remains available for a compatible build.
+The loader supports schemas 1–4. It keeps the original as a migration backup, preserves progress, and fills in fields added since that save was written. Deepworks retains existing licences and adds their corresponding split unlocks. On first load, existing powered drills and rigs receive matching batteries. The initialization flag prevents those packs from being added again on later loads. If validation fails, the loader keeps the saved data and opens the recovery menu. A save from a newer schema remains available for a compatible build.
 
 When adding another version, keep the old validator, migrate a copy, and test that the new validator accepts the result. Add a fixture for each older supported schema and for a migration failure. Keep the generation version tied to the algorithm that created the original world so the same seed continues to reproduce untouched terrain.

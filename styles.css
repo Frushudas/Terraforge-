@@ -202,13 +202,24 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
 .field-battery { gap: 3px; }
 .field-battery.low { color: #f0bf8b; border-color: #a57960; }
 .field-tools:not([hidden]) ~ .notice { top: 58px; }
+.game-shell[data-controls='mobile'] {
+  --touch-edge: 13px;
+  --touch-bottom: 15px;
+  --joystick-size: clamp(94px, 13vw, 136px);
+  --mine-width: clamp(65px, 8.6vw, 86px);
+  --mine-height: clamp(66px, 8.5vw, 84px);
+  --jump-width: clamp(57px, 7.4vw, 74px);
+  --jump-height: clamp(56px, 7.4vw, 71px);
+  --build-bottom: calc(var(--touch-bottom) + var(--joystick-size) + 10px);
+}
 .game-shell[data-controls='mobile'] .field-tools {
-  z-index: 4; top: auto; bottom: 88px; right: calc(19px + clamp(55px, 7.5vw, 65px));
+  z-index: 4; top: auto; bottom: calc(var(--touch-bottom) + var(--mine-height) + 7px);
+  right: calc(var(--touch-edge) + var(--mine-width) + 6px);
 }
 .game-shell[data-controls='mobile'] .field-tools .scan-action { min-width: 54px; min-height: 46px; gap: 3px; }
-.game-shell[data-controls='mobile'][data-building='true'] .field-tools { bottom: 182px; }
+.game-shell[data-controls='mobile'][data-building='true'] .field-tools { bottom: calc(var(--build-bottom) + 62px); }
 .touch-controls { display: none; }
-.game-shell[data-controls='mobile'] .touch-controls { position: absolute; bottom: 15px; left: 13px; right: 13px; display: flex; align-items: flex-end; justify-content: space-between; pointer-events: none; z-index: 4; }
+.game-shell[data-controls='mobile'] .touch-controls { position: absolute; bottom: var(--touch-bottom); left: var(--touch-edge); right: var(--touch-edge); display: flex; align-items: flex-end; justify-content: space-between; pointer-events: none; z-index: 4; }
 .game-shell[data-controls='mobile'] .context-hint { bottom: 99px; }
 .game-shell[data-controls='mobile'] .play-coordinate { display: none; }
 .build-hud {
@@ -223,30 +234,42 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
 .build-action .glyph, .build-toggle .glyph { width: 15px; height: 15px; }
 .build-action[aria-pressed='true'], .build-toggle[aria-pressed='true'] { color: var(--amber); border-color: #b69561; background: #44392a; }
 .build-toggle kbd { min-width: 15px; min-height: 16px; padding: 0 3px; }
-.game-shell[data-controls='mobile'] .build-hud { bottom: 122px; right: auto; left: 13px; }
+.game-shell[data-controls='mobile'] .build-hud { bottom: var(--build-bottom); right: auto; left: var(--touch-edge); max-width: calc(100% - var(--touch-edge) * 2); }
 .game-shell[data-controls='mobile'] .build-hud .build-action, .game-shell[data-controls='mobile'] .dock-actions .build-toggle { min-width: 44px; height: 44px; }
 .game-shell[data-controls='mobile'] .build-toggle kbd { display: none; }
-.game-shell[data-controls='mobile'][data-building='true'] .context-hint { bottom: 183px; }
-.touch-directions { display: grid; grid-template-columns: repeat(3, clamp(46px, 5.3vw, 61px)); grid-template-rows: repeat(2, clamp(44px, 4.9vw, 54px)); gap: 4px; }
-.touch-directions button, .touch-actions button {
+.game-shell[data-controls='mobile'][data-building='true'] .context-hint { bottom: calc(var(--build-bottom) + 64px); }
+.touch-joystick, .touch-actions button {
   display: flex; align-items: center; justify-content: center; color: #f2f1e0; padding: 2px;
   background: #152123c7; border: 1px solid #9aafa0ab; border-radius: 5px; box-shadow: 0 3px 7px #080d0d44;
   pointer-events: auto; touch-action: none; -webkit-touch-callout: none;
 }
-.touch-directions button { font: 700 25px/1 var(--mono); }
-.touch-directions button.is-held, .touch-actions button.is-held, .touch-actions button:active { background: #806344e8; border-color: #efc184; }
-.touch-up { grid-column: 2; }
-.touch-left { grid-row: 2; grid-column: 1; }
-.touch-down { grid-row: 2; grid-column: 2; }
-.touch-right { grid-row: 2; grid-column: 3; }
+.touch-joystick {
+  width: var(--joystick-size); height: var(--joystick-size); border-radius: 50%;
+  background:
+    linear-gradient(#a7bba07b, #a7bba07b) center 7px/1px 6px no-repeat,
+    linear-gradient(#a7bba07b, #a7bba07b) center calc(100% - 7px)/1px 6px no-repeat,
+    linear-gradient(#a7bba07b, #a7bba07b) 7px center/6px 1px no-repeat,
+    linear-gradient(#a7bba07b, #a7bba07b) calc(100% - 7px) center/6px 1px no-repeat,
+    radial-gradient(circle, #2e4440c9 0%, #1a2a2bde 66%, #192525e8 67%);
+  box-shadow: inset 0 0 0 4px #0f191981, 0 3px 7px #080d0d55;
+}
+.touch-joystick.is-held { border-color: #dfc58d; }
+.joystick-knob {
+  width: 43%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 30% 27%, #617b6e, #3e5952 64%, #293d39 100%);
+  border: 1px solid #aebdaeaa; box-shadow: 0 3px 9px #0e1818b3;
+  transform: translate(var(--joystick-x, 0px), var(--joystick-y, 0px));
+}
+.touch-joystick.is-held .joystick-knob { border-color: #d3b480; background: radial-gradient(circle at 30% 27%, #937d5d, #55553e 74%); }
+.touch-actions button.is-held, .touch-actions button:active { background: #806344e8; border-color: #efc184; }
 .touch-actions { position: relative; display: flex; align-items: flex-end; gap: 6px; }
-.touch-actions button { min-width: 49px; width: 7.5vw; max-width: 65px; height: 56px; flex-direction: column; gap: 4px; font: 700 9px/1 var(--mono); text-transform: uppercase; }
+.touch-actions button { width: var(--jump-width); height: var(--jump-height); flex-direction: column; gap: 4px; font: 700 10px/1 var(--mono); text-transform: uppercase; }
 .touch-actions .glyph { width: 21px; height: 21px; }
-.touch-actions .touch-mine { min-width: 55px; height: 66px; color: #ffdd9c; background: #3d3125df; border-color: #d3aa74; }
+.touch-actions .touch-mine { width: var(--mine-width); height: var(--mine-height); color: #ffdd9c; background: #3d3125df; border-color: #d3aa74; }
 .touch-actions .touch-mine .glyph { width: 26px; height: 26px; }
 .touch-actions .touch-place { background: #384637ee; border-color: #b3c58f; }
 .touch-actions .touch-trade {
-  position: absolute; right: 0; bottom: calc(100% + 7px); min-width: 55px; height: 46px; gap: 2px;
+  position: absolute; right: 0; bottom: calc(100% + 7px); width: var(--mine-width); height: 46px; gap: 2px;
   color: #fae1ac; background: #394138e8; border-color: #dbb984;
 }
 .touch-actions .touch-trade .glyph { width: 19px; height: 19px; }
@@ -277,6 +300,12 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
 .dialog-list { display: grid; gap: 7px; }
 .dialog-item { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 9px; background: #202b2c; border: 1px solid #374648; border-radius: 3px; }
 .dialog-item > .glyph { width: 26px; height: 26px; }
+.dialog-preview {
+  display: grid; place-items: center; flex: 0 0 49px; height: 43px;
+  background: linear-gradient(145deg, #324445, #1a2629 78%);
+  border: 1px solid #4f625e; border-radius: 3px; box-shadow: inset 0 0 9px #0b141660;
+}
+.dialog-preview .glyph { width: 32px; height: 32px; }
 .dialog-item-info { flex: 1; overflow-wrap: anywhere; min-width: 86px; }
 .dialog-item h3 { margin: 0; color: #edebda; font-size: 13px; line-height: 1.25; }
 .dialog-item p { margin: 4px 0 0; color: #b2c2b9; font-size: 11px; line-height: 1.4; }
@@ -359,15 +388,15 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   .brand-mark { width: 32px; height: 32px; }
   .telemetry { height: 32px; }
   .hotbar { grid-auto-columns: 34px; }
-  .game-shell[data-controls='mobile'] .touch-controls { bottom: 8px; left: 9px; right: 9px; }
+  .game-shell[data-controls='mobile'] {
+    --touch-edge: 9px;
+    --touch-bottom: 8px;
+    --joystick-size: clamp(84px, 12vw, 101px);
+    --mine-height: 65px;
+    --jump-height: 55px;
+  }
   .game-shell[data-controls='mobile'] .context-hint { bottom: 12px; }
   .game-shell[data-controls='mobile'] .shop-hint { bottom: 102px; }
-  .game-shell[data-controls='mobile'] .field-tools { bottom: 71px; right: calc(15px + clamp(55px, 7.5vw, 65px)); }
-  .game-shell[data-controls='mobile'][data-building='true'] .field-tools { bottom: 165px; }
-  .game-shell[data-controls='mobile'] .build-hud { bottom: 107px; left: 9px; }
-  .touch-directions { grid-template-rows: repeat(2, 44px); }
-  .touch-actions button { height: 47px; }
-  .touch-actions .touch-mine { height: 56px; }
   .location-tag { top: 11px; left: 11px; padding: 6px 8px; }
   .location-tag strong { font-size: 14px; }
 }
@@ -380,6 +409,8 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   .readout { min-width: 35px; }
   .dialog-item { gap: 6px; }
   .dialog-item > .glyph { display: none; }
+  .dialog-preview { flex-basis: 31px; height: 32px; }
+  .dialog-preview .glyph { width: 24px; height: 24px; }
 }
 @media (max-width: 455px) {
   .brand { gap: 5px; }
@@ -417,7 +448,6 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   .game-shell[data-controls='mobile'] .top-actions .square-button { height: 39px; }
-  .touch-directions { grid-template-rows: repeat(2, 44px); }
 }
 
 @media (pointer: coarse) {

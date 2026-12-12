@@ -2,13 +2,16 @@ import { AIR, MAT, MATERIALS, TILE, World } from './world.js';
 import { FieldAudio } from './audio.js';
 import { LIGHTS, SCANNERS, VEHICLES, cargoCount, createVehicle, scanWorld, stepVehicle } from './equipment.js';
 import { BUILD, Factory, resourceInfo } from './industry.js';
+import { Infrastructure } from './infrastructure.js';
 import { bodyIsBlocked, clearLine, createPlayer, stepPlayer } from './player.js';
+import { BATTERIES, CABLES, CHARGERS, LIFTS } from './power.js';
 import { redeemReading, requiredTechnology, unlockTechnology } from './research.js';
 import { GAME_VERSION, SAVE_VERSION, WORLD_GENERATION_VERSION } from './save.js';
 import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quoteKits, quotePurchase, quoteSale, shopFootprint } from './town.js';
 
 export const START_SEED = 'TF-0248';
 export { FIELD_PICK, GAME_VERSION };
+export const kitDefinition = id => Object.hasOwn(BUILD, id) ? BUILD[id] : Object.hasOwn(CABLES, id) ? CABLES[id] : null;
 const RESCUE_COOLDOWN = 180;
 const MAX_PARTICLES = 150;
 const EFFICIENT_FACTORY = Object.freeze({ efficiency: 0.75 });
@@ -26,7 +29,7 @@ export class Game {
     this.player = createPlayer(saved.player);
     this.inventory = Object.create(null);
     for (const [key, amount] of Object.entries(saved.inventory ?? {})) {
-      if ((resourceInfo(key) || Object.hasOwn(BUILD, key)) && count(amount)) this.inventory[key] = amount;
+      if ((resourceInfo(key) || kitDefinition(key)) && count(amount)) this.inventory[key] = amount;
     }
     if (!saved.kitGranted) {
       for (const [id, quantity] of Object.entries(START_KITS)) {
@@ -34,6 +37,11 @@ export class Game {
       }
     }
     this.factory = new Factory(saved.factory);
+    this.movementWorld = {
+      isSolid: (x, y) => this.world.isSolid(x, y),
+      get: (x, y) => this.movementTile(x, y),
+      set: (x, y, id) => this.virtualDeck(x, y) ? false : this.world.set(x, y, id),
+    };
     this.factoryElapsed = 0;
     this.recovery = { ...saved.recovery };
     this.research = { points: saved.research?.points ?? 0, unlocked: [...(saved.research?.unlocked ?? [])],
@@ -41,12 +49,13 @@ export class Game {
     this.quakeStrength = 0;
     this.eventNotice = '';
     this.vehicles = (saved.vehicles ?? []).filter(vehicle => VEHICLES[vehicle.id]).map(vehicle => ({
-      ...createVehicle(vehicle.id, vehicle.x, vehicle.y), facing: vehicle.facing, cargo: { ...vehicle.cargo },
+      ...createVehicle(vehicle.id, vehicle.x, vehicle.y), facing: vehicle.facing, cargo: { ...vehicle.cargo }, cell: vehicle.cell ?? null,
     }));
     this.mounted = this.vehicles[saved.mounted] ? saved.mounted : null;
     this.gear = { light: 'basic', lights: ['basic'], scanner: null, scanners: [], energy: 100, ...saved.gear };
     this.gear.lights = [...this.gear.lights];
     this.gear.scanners = [...this.gear.scanners];
+    this.infrastructure = new Infrastructure(saved.infrastructure);
     this.scan = null;
     this.scanCooldown = 0;
     this.buildMode = false;
@@ -56,12 +65,14 @@ export class Game {
     this.credits = count(saved.credits);
     this.ownedPicks = [...new Set([FIELD_PICK.id, ...(saved.ownedPicks ?? []).filter(id => Object.hasOwn(PICKS, id))])];
     this.equippedPick = this.ownedPicks.includes(saved.equippedPick) ? saved.equippedPick : FIELD_PICK.id;
+    if (!saved.infrastructure?.initialized) this.restoreLegacyBatteries();
     this.stats = { mined: count(saved.stats?.mined), copper: count(saved.stats?.copper),
       deepest: count(saved.stats?.deepest), sold: count(saved.stats?.sold),
       placed: count(saved.stats?.placed), machines: count(saved.stats?.machines) };
     this.settings = { controls: 'auto', sound: true, volume: 0.65, ...saved.settings };
     this.camera = { x: 0, y: 0, ready: false };
     this.target = null;
+    this.aim = null;
     this.mining = null;
     this.time = 0;
     this.rescueWait = count(saved.rescueWait);
@@ -88,6 +99,28 @@ export class Game {
 
   get rig() { return this.vehicles[this.mounted] ?? null; }
 
+  get network() { return this.infrastructure.network; }
+
+  get transit() { return this.infrastructure.transit; }
+
+  get cablePreview() { return this.infrastructure.cablePreview; }
+
+  get cableMode() { return this.buildMode && Object.hasOwn(CABLES, this.buildKit); }
+
+  virtualDeck(x, y) {
+    const station = this.factory.at(x, y - 1);
+    return Boolean(station && LIFTS[station.id] && station.y + LIFTS[station.id].h === y && this.world.get(x, y) === AIR);
+  }
+
+  movementTile(x, y) { return this.virtualDeck(x, y) ? MAT.PLATFORM : this.world.get(x, y); }
+
+  get handBattery() { return this.infrastructure.cell(this.infrastructure.handCell); }
+
+  get handheldCharge() {
+    const cell = this.handBattery;
+    return cell ? cell.charge / BATTERIES[cell.type].capacity * 100 : 0;
+  }
+
   get lightRadius() { return Math.max(LIGHTS[this.gear.light]?.radius ?? 115, this.rig ? VEHICLES[this.rig.id].light : 0); }
 
   get nearbyRig() {
@@ -108,13 +141,13 @@ export class Game {
   }
 
   get nearbyMachine() {
-    if (this.rig) return null;
+    const accessible = machine => machine && (!this.rig || LIFTS[machine.id] || CHARGERS[machine.id]);
     const tx = tileAt(this.player.x + this.player.width / 2);
     const ty = tileAt(this.player.y + this.player.height / 2);
     if (this.target) {
       const { tx: x, ty: y } = this.target;
       const aimed = this.factory.at(x, y);
-      if (aimed && this.canReach(x, y, 4.5)) return aimed;
+      if (accessible(aimed) && this.canReach(x, y, 4.5)) return aimed;
     }
     let closest = null;
     let distance = 3.2;
@@ -122,7 +155,7 @@ export class Game {
       for (let x = tx - 3; x <= tx + 3; x++) {
         const machine = this.factory.at(x, y);
         const offset = Math.hypot(x - tx, y - ty);
-        if (!machine || offset >= distance || !this.canReach(x, y, 4.5)) continue;
+        if (!accessible(machine) || offset >= distance || !this.canReach(x, y, 4.5)) continue;
         closest = machine;
         distance = offset;
       }
@@ -149,7 +182,7 @@ export class Game {
     });
   }
 
-  kits() { return Object.values(BUILD).filter(kit => this.inventory[kit.id] > 0); }
+  kits() { return [...Object.values(BUILD), ...Object.values(CABLES)].filter(kit => this.inventory[kit.id] > 0); }
 
   snapshot() {
     return {
@@ -165,10 +198,11 @@ export class Game {
       kitGranted: true,
       factory: this.factory.snapshot(),
       recovery: { ...this.recovery },
+      infrastructure: this.infrastructure.snapshot(),
       research: { points: this.research.points, unlocked: this.research.unlocked.slice(), redeemed: this.research.redeemed.slice() },
-      vehicles: this.vehicles.map(({ id, x, y, facing, cargo }) => ({ id, x, y, facing, cargo: { ...cargo } })),
+      vehicles: this.vehicles.map(({ id, x, y, facing, cargo, cell }) => ({ id, x, y, facing, cargo: { ...cargo }, cell })),
       mounted: this.mounted,
-      gear: { ...this.gear, lights: this.gear.lights.slice(), scanners: this.gear.scanners.slice() },
+      gear: { ...this.gear, energy: this.handheldCharge, lights: this.gear.lights.slice(), scanners: this.gear.scanners.slice() },
       stats: { ...this.stats },
       settings: { ...this.settings },
       rescueWait: Math.ceil(this.rescueWait),
@@ -206,6 +240,7 @@ export class Game {
   }
 
   researchTech(id) {
+    if (!this.nearbyShop?.research) return { ok: false, reason: 'Visit the Research Center east of Rustwater.' };
     const result = unlockTechnology(this.research, id);
     if (result.ok) {
       this.research = result.research;
@@ -260,17 +295,50 @@ export class Game {
     if (this.credits < model.cost) return { ok: false, reason: 'More Credits are required for this rig.' };
     const locked = this.researchGate('vehicle', id);
     if (locked) return locked;
-    for (let x = 1270; x + model.width <= 1438; x += 16) {
+    for (let x = 1470; x + model.width <= 1930; x += 16) {
       if (this.vehicles.some(rig => rig.y < 24 && rig.y + rig.height > -96
         && x < rig.x + rig.width + 12 && x + model.width > rig.x - 12)) continue;
-      const rig = createVehicle(id, x, -model.height);
+      const top = Math.min(...Array.from({ length: Math.ceil(model.width / TILE) + 1 },
+        (_, offset) => this.world.surfaceY(tileAt(x) + offset)));
+      const rig = createVehicle(id, x, top * TILE - model.height);
       if (bodyIsBlocked(this.world, rig)) continue;
+      const cell = this.infrastructure.addCell(this.stockBattery(model.batteryTier).id);
+      if (!cell) return { ok: false, reason: 'Battery inventory is full.' };
+      rig.cell = cell.id;
       this.vehicles.push(rig);
       this.credits -= model.cost;
       this.audio.confirm();
       return { ok: true, model };
     }
     return { ok: false, reason: 'Move a parked rig to clear the yard east of Rig Works.' };
+  }
+
+  rigModel(rig) { return VEHICLES[rig.id]; }
+
+  stockBattery(tier) { return Object.values(BATTERIES).find(cell => cell.kind === 'vehicle' && cell.tier >= tier); }
+
+  restoreLegacyBatteries() {
+    if (this.ownedPicks.some(id => PICKS[id].energy)) {
+      const cell = this.infrastructure.addCell('small_battery', this.gear.energy / 100);
+      this.infrastructure.handCell = cell?.id ?? null;
+    }
+    for (const rig of this.vehicles) {
+      if (rig.cell) continue;
+      const model = this.rigModel(rig);
+      rig.cell = this.infrastructure.addCell(this.stockBattery(model.batteryTier).id)?.id ?? null;
+    }
+  }
+
+  buyBattery(id) {
+    const model = BATTERIES[id];
+    if (!model || !this.nearbyShop?.batteries?.includes(id)) return { ok: false, reason: 'Visit Frame & Rail for batteries.' };
+    if (this.credits < model.cost) return { ok: false, reason: 'More Credits are required for this battery.' };
+    const cell = this.infrastructure.addCell(id);
+    if (!cell) return { ok: false, reason: 'Battery inventory is full.' };
+    this.credits -= model.cost;
+    if (model.kind === 'small' && !this.handBattery) this.infrastructure.handCell = cell.id;
+    this.audio.confirm();
+    return { ok: true, model, cell };
   }
 
   buySurveyGear(kind, id) {
@@ -365,8 +433,9 @@ export class Game {
   drive(dt, input) {
     const rig = this.rig;
     this.player.mining = false;
-    stepVehicle(rig, input, dt, this.world, {
+    stepVehicle(rig, input, dt, this.movementWorld, {
       canCut: (x, y) => !pavedTile(x, y),
+      useEnergy: amount => this.infrastructure.takeEnergy(rig.cell, amount),
       onBreak: (tx, ty, id) => {
         const material = MATERIALS[id];
         if (material.value > 0) this.stats.mined = increment(this.stats.mined);
@@ -381,6 +450,7 @@ export class Game {
         cargo: 'Cargo full. Unload the rig to keep cutting.',
         hardness: 'This formation needs a stronger rig.',
         protected: 'Shop foundations are protected.',
+        energy: 'Battery depleted. Swap the pack or use a charger.',
       }[reason]),
     });
     if (rig.active || Math.abs(rig.vx) > 2) this.audio.motor(rig.active);
@@ -388,7 +458,7 @@ export class Game {
   }
 
   selectKit(id) {
-    if (this.rig || !Object.hasOwn(BUILD, id) || !this.inventory[id]) return false;
+    if (this.rig || !kitDefinition(id) || !this.inventory[id]) return false;
     this.buildKit = id;
     this.buildMode = true;
     this.removeMode = false;
@@ -397,7 +467,7 @@ export class Game {
   }
 
   get placedPreview() {
-    if (!this.buildMode || !this.target) return null;
+    if (!this.buildMode || !this.target || this.cableMode) return null;
     const { tx, ty } = this.target;
     const build = BUILD[this.buildKit];
     const object = this.factory.at(tx, ty);
@@ -430,6 +500,10 @@ export class Game {
       : this.factory.place(this.buildKit, targetX, targetY, this.buildDir, this.world, this.inventory, this.player,
         (x, y) => !pavedTile(x, y));
     if (result.ok) {
+      if (this.removeMode) {
+        this.infrastructure.clearOrphanLinks(this);
+        this.infrastructure.pruneJobs(this);
+      }
       if (!this.removeMode) {
         this.stats.placed = increment(this.stats.placed);
         if (result.object) this.stats.machines = increment(this.stats.machines);
@@ -448,6 +522,7 @@ export class Game {
   }
 
   resetPosition() {
+    this.infrastructure.transit = null;
     if (this.rig) Object.assign(this.rig, { active: false, vx: 0, vy: 0, work: [] });
     this.mounted = null;
     const spawn = createPlayer();
@@ -503,7 +578,10 @@ export class Game {
     let moved = false;
     const changed = this.world.tickCalendar(now, () => {
       recovered += this.factory.onQuake(this.world, this.recovery);
+      this.infrastructure.clearOrphanLinks(this, this.recovery);
+      this.infrastructure.pruneJobs(this);
       moved = this.ensureSafePosition() || moved;
+      if (moved) this.infrastructure.transit = null;
     });
     if (!changed) return false;
     this.quakeStrength = 1;
@@ -543,9 +621,43 @@ export class Game {
     const ty = tileAt(y);
     if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
       this.target = null;
+      this.aim = null;
       return;
     }
+    this.aim = { tx, ty, x: x - this.player.x - this.player.width / 2,
+      y: y - this.player.y - this.player.height * 0.48 };
     this.target = { tx, ty, valid: this.canReach(tx, ty) };
+  }
+
+  findMiningTarget(input) {
+    const preferred = this.aim;
+    if (preferred && this.world.isSolid(preferred.tx, preferred.ty)
+      && this.canReach(preferred.tx, preferred.ty)) return { ...preferred, valid: true };
+    const dx = preferred?.x ?? (input.x || (Math.abs(input.y) > 0.45 ? 0 : this.player.facing));
+    const dy = preferred?.y ?? (Math.abs(input.y) > 0.45 ? input.y : 0.43);
+    const angle = Math.atan2(dy, dx);
+    const originX = this.player.x + this.player.width * 0.5;
+    const originY = this.player.y + this.player.height * 0.48;
+    const reach = this.pick.reach * TILE;
+    if (this.mining) {
+      const { tx, ty, id } = this.mining;
+      const towardX = (tx + 0.5) * TILE - originX;
+      const towardY = (ty + 0.5) * TILE - originY;
+      const direction = towardX * Math.cos(angle) + towardY * Math.sin(angle);
+      if (direction > -TILE / 2 && this.world.get(tx, ty) === id && this.canReach(tx, ty)) return { tx, ty, valid: true };
+    }
+    for (const spread of [0, -0.15, 0.15, 0.32, -0.32, 0.62, -0.62]) {
+      const stepX = Math.cos(angle + spread) * (TILE / 4);
+      const stepY = Math.sin(angle + spread) * (TILE / 4);
+      for (let distance = 1; distance * TILE / 4 <= reach; distance++) {
+        const tx = tileAt(originX + stepX * distance);
+        const ty = tileAt(originY + stepY * distance);
+        if (!this.world.isSolid(tx, ty)) continue;
+        if (this.canReach(tx, ty)) return { tx, ty, valid: true };
+        break;
+      }
+    }
+    return preferred ? { tx: preferred.tx, ty: preferred.ty, valid: false } : null;
   }
 
   canReach(tx, ty, reach = this.pick.reach) {
@@ -599,9 +711,9 @@ export class Game {
       this.announce('This material stack is full.');
       return;
     }
-    if (this.pick.energy && this.gear.energy < 1) {
+    if (this.pick.energy && !this.infrastructure.takeEnergy(this.infrastructure.handCell, dt * this.pick.energy)) {
       this.mining = null;
-      this.announce('Drill cell low. Release Mine to recharge.');
+      this.announce('Fit a charged small battery.');
       return;
     }
     if (this.mining?.tx !== tx || this.mining.ty !== ty || this.mining.id !== id) {
@@ -610,7 +722,6 @@ export class Game {
     this.player.mining = true;
     this.player.facing = (tx + 0.5) * TILE < this.player.x + this.player.width / 2 ? -1 : 1;
     this.mining.progress += dt * this.pick.speed / material.time;
-    if (this.pick.energy) this.gear.energy = Math.max(0, this.gear.energy - dt * this.pick.energy);
     if (this.mining.progress >= this.mining.nextDust && this.mining.progress < 1) {
       this.mining.nextDust += 0.23;
       this.dust(tx, ty, material, 3);
@@ -650,17 +761,20 @@ export class Game {
     }
     this.rescueWait = Math.max(0, this.rescueWait - dt);
     this.player.building = Math.max(0, (this.player.building ?? 0) - dt);
-    if (this.rig) this.drive(dt, input);
+    if (this.infrastructure.advanceLift(this, dt)) this.player.mining = false;
+    else if (this.rig) this.drive(dt, input);
     else {
-      stepPlayer(this.world, this.player, input, dt);
+      stepPlayer(this.movementWorld, this.player, input, dt);
+      if (input.mine && !this.buildMode) this.target = this.findMiningTarget(input);
       this.mine(dt, input.mine && !this.buildMode);
     }
-    if (!input.mine || this.rig || !this.pick.energy) this.gear.energy = Math.min(100, this.gear.energy + 7 * dt);
     if (this.factory.objects.length) {
       this.factoryElapsed += dt;
       if (this.factoryElapsed >= 0.08) {
-        const options = this.research.unlocked.includes('energy_efficiency') ? EFFICIENT_FACTORY : undefined;
+        const options = { ...(this.research.unlocked.includes('energy_efficiency') ? EFFICIENT_FACTORY : undefined),
+          network: this.network, needsPower: machine => this.infrastructure.needsPower(machine) };
         this.factory.step(this.factoryElapsed, this.world, (x, y) => !pavedTile(x, y), options);
+        this.infrastructure.transferCharge(this.factory, this.factoryElapsed);
         this.factoryElapsed = 0;
       }
       if (this.audio.enabled && this.time >= this.machineSoundAt) {

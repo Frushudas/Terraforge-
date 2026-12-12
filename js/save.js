@@ -1,25 +1,27 @@
 import { LIGHTS, SCANNERS, VEHICLES } from './equipment.js';
 import { BUILD, resourceInfo, validateFactorySnapshot } from './industry.js';
-import { TECHNOLOGIES, decodeReadingCode } from './research.js';
+import { BATTERIES, CABLES, CHARGERS, LIFTS, PowerNetwork } from './power.js';
+import { TECHNOLOGIES, decodeReadingCode, upgradeLegacyUnlocks } from './research.js';
 import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isCalendarDate } from './world.js';
 
-export const SAVE_VERSION = 4;
-export const GAME_VERSION = '1.0.0';
+export const SAVE_VERSION = 5;
+export const GAME_VERSION = '1.1.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
 const LEGACY_KEY = 'terraforge.frontier.v1';
 const OBJECT_STORE = 'worlds';
-const MIGRATIONS = { 1: 'migration', 2: 'migration-v2', 3: 'migration-v3' };
+const MIGRATIONS = { 1: 'migration', 2: 'migration-v2', 3: 'migration-v3', 4: 'migration-v4' };
 const MIGRATION_RECORDS = Object.values(MIGRATIONS);
 const BACKUPS = {
   rolling: ['rolling'],
   displaced: ['displaced'],
-  migration: ['migration-v3', 'migration-v2', 'migration'],
+  migration: ['migration-v4', 'migration-v3', 'migration-v2', 'migration'],
   'migration-v1': ['migration'],
   'migration-v2': ['migration-v2'],
   'migration-v3': ['migration-v3'],
+  'migration-v4': ['migration-v4'],
 };
 const RECORDS = ['active', 'rolling', 'displaced', ...MIGRATION_RECORDS];
 const INSTALLATION_PATH = new URL('../', import.meta.url).pathname;
@@ -127,7 +129,7 @@ function inventoryCounts(value) {
 function recoveryCounts(value = {}) {
   const entries = Object.entries(record(value, 'recovery locker'));
   for (const [key, units] of entries) {
-    if (!own(BUILD, key) && !resourceInfo(key)) invalid('recovery item identifier');
+    if (!own(BUILD, key) && !own(CABLES, key) && !resourceInfo(key)) invalid('recovery item identifier');
     count(units, 'recovery item count');
   }
   return Object.fromEntries(entries);
@@ -207,13 +209,13 @@ function validateEconomy(input) {
   };
 }
 
-function validateVehicles(source = [], mounted = null) {
+function validateVehicles(source = [], mounted = null, withCells = true) {
   if (!Array.isArray(source)) invalid('mining vehicles');
   if (mounted !== null && (!Number.isSafeInteger(mounted) || mounted < 0 || mounted >= source.length)) {
     invalid('mounted vehicle');
   }
   const vehicles = Array.from(source, entry => {
-    const { id, x, y, facing, cargo } = record(entry, 'mining vehicle');
+    const { id, x, y, facing, cargo, cell = null } = record(entry, 'mining vehicle');
     if (typeof id !== 'string' || !own(VEHICLES, id)) invalid('vehicle model');
     if (facing !== -1 && facing !== 1) invalid('vehicle direction');
     const { width, height, cargo: capacity } = VEHICLES[id];
@@ -230,6 +232,7 @@ function validateVehicles(source = [], mounted = null) {
       y: range(y, -Number.MAX_SAFE_INTEGER, WORLD_DEPTH * TILE - height, 'vehicle vertical position'),
       facing,
       cargo: Object.fromEntries(cargoEntries),
+      cell: withCells && cell !== null ? cellSerial(cell, 'vehicle cell') : null,
     };
   });
   return { vehicles, mounted };
@@ -263,7 +266,7 @@ function validateResearch(source = { points: 0, unlocked: [], redeemed: [] }) {
   return { points, unlocked, redeemed };
 }
 
-function validateCurrent(input) {
+function validateIndustrial(input, withCells = true) {
   const core = validateEconomy(input);
   if (typeof input.kitGranted !== 'boolean') invalid('construction kit status');
   let factory;
@@ -274,11 +277,10 @@ function validateCurrent(input) {
     invalid('factory machines');
   }
   return {
-    version: SAVE_VERSION,
     ...core,
     factory,
     kitGranted: input.kitGranted,
-    ...validateVehicles(input.vehicles, input.mounted),
+    ...validateVehicles(input.vehicles, input.mounted, withCells),
     gear: validateGear(input.gear),
     recovery: recoveryCounts(input.recovery),
     research: validateResearch(input.research),
@@ -290,7 +292,100 @@ function validateCurrent(input) {
   };
 }
 
+function cellSerial(id, field) {
+  if (!Number.isSafeInteger(id) || id < 1) invalid(field);
+  return id;
+}
+
+function tilePoint(value, field) {
+  const { x, y } = record(value, field);
+  if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < -WORLD_HALF_WIDTH ||
+    x >= WORLD_HALF_WIDTH || y >= WORLD_DEPTH) invalid(field);
+  return { x, y };
+}
+
+const tileKey = ({ x, y }) => `${x},${y}`;
+
+function validateLinks(source, anchors) {
+  let links;
+  try {
+    links = new PowerNetwork(source).snapshot();
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    invalid('power links');
+  }
+  if (links.some(({ from, to }) => !anchors.has(tileKey(from)) || !anchors.has(tileKey(to)))) {
+    invalid('power link anchors');
+  }
+  return links;
+}
+
+function validateTransit(source, anchors, rig) {
+  if (source === null || source === undefined) return null;
+  const { x, fromY, toY } = record(source, 'shaft trip');
+  const from = tilePoint({ x, y: fromY }, 'shaft trip source');
+  const to = tilePoint({ x, y: toY }, 'shaft trip destination');
+  const lift = anchors.get(tileKey(from));
+  if (fromY === toY || !own(LIFTS, lift) || lift !== anchors.get(tileKey(to))) invalid('shaft trip anchors');
+  if (rig && VEHICLES[rig.id].width > LIFTS[lift].capacity) invalid('shaft trip vehicle capacity');
+  return { x, fromY, toY };
+}
+
+function validateInfrastructure(source = {
+  initialized: false, links: [], cells: [], handCell: null, charging: [], transit: null,
+}, factory, vehicles, mounted) {
+  const { initialized, links: sourceLinks, cells: sourceCells, handCell, charging: sourceCharging = [], transit } =
+    record(source, 'infrastructure');
+  if (typeof initialized !== 'boolean') invalid('infrastructure initialization');
+  if (!Array.isArray(sourceLinks)) invalid('power links');
+  if (!Array.isArray(sourceCells)) invalid('battery cells');
+  if (!Array.isArray(sourceCharging)) invalid('charging jobs');
+  const anchors = new Map(factory.map(machine => [tileKey(machine), machine.id]));
+  const links = validateLinks(sourceLinks, anchors);
+  const batteryModels = new Map();
+  const cells = Array.from(sourceCells, value => {
+    const { id, type, charge } = record(value, 'battery cell');
+    cellSerial(id, 'battery serial');
+    if (batteryModels.has(id) || typeof type !== 'string' || !own(BATTERIES, type)) invalid('battery cell');
+    const model = BATTERIES[type];
+    batteryModels.set(id, model);
+    return { id, type, charge: range(charge, 0, model.capacity, 'battery charge') };
+  });
+  const assigned = new Set();
+  const assign = (id, kind, tier, field) => {
+    const model = batteryModels.get(id);
+    if (!model || model.kind !== kind || !(model.tier >= tier) || assigned.has(id)) invalid(field);
+    assigned.add(id);
+  };
+  if (handCell !== null) assign(handCell, 'small', 1, 'handheld battery assignment');
+  for (const vehicle of vehicles) {
+    if (vehicle.cell !== null) assign(vehicle.cell, 'vehicle', VEHICLES[vehicle.id].batteryTier, 'vehicle battery assignment');
+  }
+  const queued = new Set();
+  const charging = Array.from(sourceCharging, value => {
+    const { x, y } = tilePoint(value, 'charger position');
+    const key = tileKey({ x, y });
+    const model = CHARGERS[anchors.get(key)];
+    if (!model || queued.has(key)) invalid('charger assignment');
+    const { cell } = value;
+    assign(cell, model.compatibility, 1, 'charging battery assignment');
+    queued.add(key);
+    return { x, y, cell };
+  });
+  return { initialized, links, cells, handCell, charging, transit: validateTransit(transit, anchors, vehicles[mounted]) };
+}
+
+function validateCurrent(input) {
+  const core = validateIndustrial(input);
+  return {
+    version: SAVE_VERSION,
+    ...core,
+    infrastructure: validateInfrastructure(input.infrastructure, core.factory, core.vehicles, core.mounted),
+  };
+}
+
 function validatePrevious(input, version) {
+  if (version === 4) return validateIndustrial(input, false);
   if (version === 3) return validateEconomy(input);
   const core = validateFields(input, version === 1);
   return {
@@ -299,14 +394,15 @@ function validatePrevious(input, version) {
   };
 }
 
-function migrate(core) {
-  return validateCurrent({
-    ...core,
-    gameVersion: GAME_VERSION,
+function migrate(core, version) {
+  const additions = version === 4 ? {
+    research: { ...core.research, unlocked: upgradeLegacyUnlocks(core.research.unlocked) },
+  } : {
     factory: [],
     kitGranted: false,
     stats: { ...core.stats, placed: 0, machines: 0 },
-  });
+  };
+  return validateCurrent({ ...core, ...additions, gameVersion: GAME_VERSION });
 }
 
 function saveVersion(value) {
@@ -321,7 +417,7 @@ function saveVersion(value) {
 export function validateSave(value) {
   const version = saveVersion(value);
   if (version === SAVE_VERSION) return validateCurrent(value);
-  return migrate(validatePrevious(value, version));
+  return migrate(validatePrevious(value, version), version);
 }
 
 function migrationBackup(raw, records) {
@@ -530,7 +626,7 @@ export class SaveStore {
       const checked = validatePrevious(records.active, version);
       const write = migrationBackup(records.active, records);
       try {
-        const value = migrate(checked);
+        const value = migrate(checked, version);
         return { value, write: { ...write, active: value } };
       } catch (error) {
         return { error, write };

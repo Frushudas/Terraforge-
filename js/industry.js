@@ -1,4 +1,5 @@
 import { AIR, MAT, MATERIALS, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
+import { CHARGERS, LIFTS } from './power.js';
 
 const kit = (id, name, kind, color, cost, description, properties = {}) => Object.freeze({
   id, name, kind, color, cost, description, w: 1, h: 1, ...properties,
@@ -9,7 +10,7 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('platform', 'Catwalk', 'platform', '#a9987c', 4, 'A walkable ledge with room to climb through.', { tile: MAT.PLATFORM }),
   kit('ladder', 'Ladder', 'ladder', '#d2ab67', 4, 'Climb a shaft with W and S.', { tile: MAT.LADDER }),
   kit('lamp', 'Work lamp', 'lamp', '#ffd466', 9, 'Mount a warm light in a tunnel.', { tile: MAT.LIGHT }),
-  kit('miner', 'Core tap', 'miner', '#d5a064', 62, 'Extracts material through the ground beneath it.', {
+  kit('miner', 'Pebble', 'miner', '#d5a064', 62, 'Samples shallow ground through a small drill head.', {
     rate: 1.15, capacity: 4, power: 1, hardness: 3, reach: 18, maxDepth: 160,
   }),
   kit('belt', 'Conveyor', 'belt', '#9c9b8a', 8, 'Carries one material at a time in its facing direction.', {
@@ -42,11 +43,29 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('reinforcement_5', 'Geological stabilizer', 'reinforcement', '#a6c5a6', 188, 'Stabilizes the deepest ground eligible for reinforcement.', {
     tier: 5, radius: 3, research: 40,
   }),
-  kit('miner_mk2', 'Percussion tap', 'miner', '#d7aa79', 210, 'A wider, faster extractor for harder deposits.', {
+  kit('miner_mk2', 'Pebble MKII', 'miner', '#d7aa79', 210, 'A wider, faster extractor for harder deposits.', {
     w: 2, rate: 0.72, capacity: 8, power: 2, hardness: 5, reach: 30, maxDepth: 420, research: 9,
   }),
-  kit('miner_mk3', 'Bore station', 'miner', '#e1be75', 495, 'Sampling bores reach deep rock through a wide drilling head.', {
-    w: 2, h: 2, rate: 0.48, capacity: 14, power: 4, hardness: 9, reach: 52, maxDepth: 1200, research: 27,
+  kit('burrow', 'Burrow', 'miner', '#cda07d', 1_250, 'A narrow shaft rig with a longer bore and a copper feed.', {
+    h: 2, rate: 0.69, capacity: 11, power: 2, hardness: 5, reach: 36, maxDepth: 500, minCable: 1,
+  }),
+  kit('badger', 'Badger', 'miner', '#bf9e86', 4_200, 'A twin-bore rig for platinum-bearing rock and mid-depth galleries.', {
+    w: 2, h: 2, rate: 0.63, capacity: 14, power: 3, hardness: 6, reach: 42, maxDepth: 600, minCable: 2,
+  }),
+  kit('rockjaw_miner', 'Rockjaw', 'miner', '#bd8680', 16_000, 'A low-profile rig with three drilling columns for hard deposits.', {
+    w: 3, rate: 0.54, capacity: 18, power: 4, hardness: 6, reach: 48, maxDepth: 720, minCable: 3,
+  }),
+  kit('stonebreaker', 'Stonebreaker', 'miner', '#ac98b7', 55_000, 'A multi-column rig that bores crystal-bearing rock.', {
+    w: 3, h: 2, rate: 0.48, capacity: 22, power: 5, hardness: 7, reach: 56, maxDepth: 840, minCable: 3,
+  }),
+  kit('leviathan_miner', 'Leviathan', 'miner', '#88a4b8', 165_000, 'Four wide bore columns extend through deep pressure rock.', {
+    w: 4, h: 2, rate: 0.42, capacity: 28, power: 6, hardness: 8, reach: 64, maxDepth: 960, minCable: 4,
+  }),
+  kit('abyss', 'Abyss', 'miner', '#a28bc2', 450_000, 'Draws from the deepest exotic veins through a shielded heavy bore.', {
+    w: 3, h: 3, rate: 0.34, capacity: 34, power: 7, hardness: 8, reach: 72, maxDepth: 1100, minCable: 5,
+  }),
+  kit('miner_mk3', 'Worldeater', 'miner', '#e1be75', 1_800_000, 'A compact full-depth station for the deepest viable mineral seams.', {
+    w: 2, h: 2, rate: 0.27, capacity: 42, power: 9, hardness: 9, reach: 84, maxDepth: 1200, minCable: 5,
   }),
   kit('belt_fast', 'Fast conveyor', 'belt', '#a7b3a5', 17, 'Moves items roughly twice as fast as a standard belt.', {
     rate: 0.16, capacity: 1, directional: true, research: 4,
@@ -81,6 +100,10 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('battery', 'Grid battery', 'battery', '#9fb381', 116, 'Stores spare generator power and backs up nearby machines.', {
     capacity: 0, supply: 3, radius: 6, chargeRate: 2, chargeCapacity: 64,
   }),
+  ...Object.values(CHARGERS).map(device => kit(device.id, device.name, 'charger', '#91bca5', device.cost, device.description,
+    { ...device, minCable: device.rank, capacity: 0 })),
+  ...Object.values(LIFTS).map(device => kit(device.id, device.name, 'lift', '#a7b3cd', device.cost, device.description,
+    { ...device, minCable: device.rank })),
 ].map(definition => [definition.id, definition])));
 
 const rawMaterials = new Map(MATERIALS.filter(material => material?.resource && material.value > 0)
@@ -104,6 +127,18 @@ const refinedNames = {
   crystal: 'Crystal prism',
   exotic: 'Stabilized mineral',
 };
+const refinedValues = {
+  coal: 120,
+  copper: 4_200,
+  iron: 7_600,
+  quartz: 12_000,
+  silver: 14_600,
+  gold: 27_500,
+  titanium: 80_000,
+  platinum: 160_000,
+  crystal: 375_000,
+  exotic: 625_000,
+};
 const products = Object.create(null);
 for (const material of rawMaterials.values()) {
   const { key, name, color, accent, value } = material;
@@ -124,7 +159,7 @@ for (const material of rawMaterials.values()) {
   if (refined) {
     products[refined] = Object.freeze({
       key: refined, name: refinedName, color: accent || color, accent: '#e9e9c5',
-      value: Math.max(value + 4, Math.ceil(value * 3.65)), source: key, stage: 'refined',
+      value: refinedValues[key], source: key, stage: 'refined',
     });
   }
 }
@@ -137,6 +172,7 @@ const cellKey = (x, y) => `${x},${y}`;
 const failure = reason => ({ ok: false, reason });
 const success = result => ({ ok: true, ...result });
 const unrestricted = () => true;
+const standby = () => false;
 const inBounds = (build, x, y) => Number.isSafeInteger(x) && Number.isSafeInteger(y) &&
   x >= -WORLD_HALF_WIDTH && x + build.w <= WORLD_HALF_WIDTH && y + build.h <= WORLD_DEPTH;
 const stock = (inventory, key) => {
@@ -268,8 +304,10 @@ function findDeposit(machine, build, world, canExcavate) {
   let protectedGround = false;
   for (let offset = 0; offset < build.w; offset++) {
     const x = machine.x + offset;
+    const deepest = world.surfaceY(x) + build.maxDepth;
     for (let depth = 0; depth < build.reach; depth++) {
       const y = machine.y + build.h + depth;
+      if (y > deepest) break;
       const material = MATERIALS[world.get(x, y)];
       if (!material?.solid) continue;
       if (!canExcavate(x, y)) {
@@ -309,7 +347,13 @@ function inRange(source, target, radius) {
     source.y + a.h / 2 - target.y - b.h / 2) <= radius;
 }
 
-function balanceBatteries(batteries, generators, seconds) {
+function canSupply(supply, machine, draw, minCable, network) {
+  if (supply.left < draw) return false;
+  if (network?.tryPower(supply.machine, machine, draw, Math.max(1, minCable))) return true;
+  return !minCable && inRange(supply.machine, machine, supply.build.radius);
+}
+
+function balanceBatteries(batteries, generators, seconds, network) {
   for (const { machine, build, left, limit } of batteries) {
     const draw = limit - left;
     if (draw > 0) {
@@ -320,14 +364,16 @@ function balanceBatteries(batteries, generators, seconds) {
     }
     const chargeRate = Math.min(build.chargeRate, (build.chargeCapacity - machine.fuel) / seconds);
     if (chargeRate <= 0) continue;
-    const generator = generators.find(supply => supply.left > 0 && inRange(supply.machine, machine, supply.build.radius));
-    if (!generator) continue;
-    const power = Math.min(chargeRate, generator.left);
-    generator.left -= power;
-    machine.fuel = Math.min(build.chargeCapacity, machine.fuel + power * seconds);
-    machine.status = 'Charging';
-    machine.active = true;
-    machine.powered = true;
+    for (const generator of generators) {
+      const power = Math.min(chargeRate, generator.left);
+      if (power <= 0 || !canSupply(generator, machine, power, 0, network)) continue;
+      generator.left -= power;
+      machine.fuel = Math.min(build.chargeCapacity, machine.fuel + power * seconds);
+      machine.status = 'Charging';
+      machine.active = true;
+      machine.powered = true;
+      break;
+    }
   }
 }
 
@@ -484,10 +530,11 @@ export class Factory {
     return buriedMachines.length;
   }
 
-  step(dt, world, canExcavate = unrestricted, { efficiency = 1 } = {}) {
+  step(dt, world, canExcavate = unrestricted, { efficiency = 1, network, needsPower = standby } = {}) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     const seconds = Math.min(dt, 0.1);
     const fuelUse = Number.isFinite(efficiency) ? Math.min(1, Math.max(0.5, efficiency)) : 1;
+    network?.beginTick();
     const generators = [];
     const batteries = [];
     for (const machine of this.objects) {
@@ -518,8 +565,13 @@ export class Factory {
       }
       const belt = build.kind === 'belt';
       const source = build.kind === 'miner';
-      const hasInput = source || machine.buffer.length > 0;
-      const room = machine.output.length < (belt ? 1 : build.capacity);
+      const external = build.kind === 'charger' || build.kind === 'lift';
+      if (external && !needsPower(machine)) {
+        machine.status = 'Standby';
+        continue;
+      }
+      const hasInput = source || external || machine.buffer.length > 0;
+      const room = external || machine.output.length < (belt ? 1 : build.capacity);
       if (!hasInput || !room) {
         machine.status = room ? 'Waiting for input' : 'Output blocked';
         continue;
@@ -533,16 +585,23 @@ export class Factory {
         }
       }
       if (build.power) {
-        const supply = supplies.find(record => record.left >= build.power &&
-          inRange(record.machine, machine, record.build.radius));
+        const minCable = build.minCable ?? 0;
+        const requiresGenerator = CHARGERS[machine.id]?.compatibility === 'vehicle';
+        const available = requiresGenerator ? generators : supplies;
+        const supply = available.find(record => canSupply(record, machine, build.power, minCable, network));
         if (!supply) {
-          machine.status = 'Needs power';
+          machine.status = requiresGenerator ? `Needs generator and tier ${minCable}+ cable`
+            : minCable ? `Needs power through rank ${minCable} cable or better` : 'Needs power';
           continue;
         }
         supply.left -= build.power;
         machine.powered = true;
       }
       machine.active = true;
+      if (external) {
+        machine.status = build.kind === 'charger' ? 'Charging' : 'Lift powered';
+        continue;
+      }
       machine.status = belt ? 'Transporting' : 'Working';
       machine.progress += seconds / build.rate;
       if (machine.progress < 1) continue;
@@ -583,7 +642,7 @@ export class Factory {
       if (BUILD[source.id].split) source.lane = 1 - lane;
     }
 
-    balanceBatteries(batteries, generators, seconds);
+    balanceBatteries(batteries, generators, seconds, network);
     for (const supply of generators) {
       const demand = supply.limit - supply.left;
       if (!demand) continue;

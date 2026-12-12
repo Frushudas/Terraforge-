@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  decodeReadingCode, makeReadingCode, redeemReading, RESEARCH_BRANCHES, requiredTechnology, TECHNOLOGIES, unlockTechnology,
+  decodeReadingCode, makeReadingCode, redeemReading, RESEARCH_BRANCHES, requiredTechnology, TECHNOLOGIES,
+  unlockTechnology, upgradeLegacyUnlocks,
 } from '../js/research.js';
 
 const emptyResearch = Object.freeze({ points: 0, unlocked: Object.freeze([]), redeemed: Object.freeze([]) });
@@ -91,15 +92,16 @@ test('technology unlocks spend points once and leave the prior research and hist
 });
 
 test('all research branches have a reachable, unambiguous technology graph', () => {
-  const definitions = Object.values(TECHNOLOGIES);
+  const definitions = Object.values(TECHNOLOGIES).filter(({ legacy }) => !legacy);
   const branches = new Set(definitions.map(({ branch }) => branch));
   assert.deepEqual(branches, new Set(Object.keys(RESEARCH_BRANCHES)));
   const unlocked = new Set();
   const targets = new Set();
   for (const definition of definitions) {
     assert.ok(Number.isSafeInteger(definition.cost) && definition.cost > 0);
-    assert.ok(definition.description && definition.name && definition.unlocks.length);
-    for (const requiredId of definition.requires) assert.ok(TECHNOLOGIES[requiredId]);
+    assert.ok(definition.description && definition.name);
+    assert.equal(definition.unlocks.length, 1);
+    for (const requiredId of definition.requires) assert.equal(TECHNOLOGIES[requiredId]?.legacy, false);
     for (const { kind, id } of definition.unlocks) {
       assert.equal(requiredTechnology(kind, id), definition);
       assert.equal(targets.has(`${kind}:${id}`), false);
@@ -119,4 +121,68 @@ test('all research branches have a reachable, unambiguous technology graph', () 
   for (const [kind, id] of [['pick', 'iron_pick'], ['vehicle', 'mini'], ['scanner', 'detector'], ['build', 'miner'], ['build', 'reinforcement']]) {
     assert.equal(requiredTechnology(kind, id), null);
   }
+});
+
+test('starter equipment stays open while each advanced model has a distinct licence', () => {
+  const unlockedAtStart = [
+    ['pick', 'tool'], ['pick', 'iron_pick'],
+    ['vehicle', 'mini'], ['vehicle', 'muncher'],
+    ['build', 'miner'], ['build', 'miner_mk2'],
+    ['build', 'copper_cable'], ['build', 'reinforced_cable'],
+  ];
+  for (const [kind, id] of unlockedAtStart) assert.equal(requiredTechnology(kind, id), null, id);
+
+  const groups = {
+    pick: ['steel_pick', 'industrial', 'advanced', 'electric', 'heavyDrill', 'geoDrill'],
+    vehicle: ['heavy', 'industrial', 'deep', 'earthbreaker', 'leviathan'],
+    build: [
+      'burrow', 'badger', 'rockjaw_miner', 'stonebreaker', 'leviathan_miner', 'abyss', 'miner_mk3',
+      'highflow_cable', 'deepshield_cable', 'titan_cable',
+      'charge_small', 'charge_vehicle', 'charge_rapid', 'charge_heavy', 'charge_ultra',
+      'lift_personnel', 'lift_cargo', 'lift_atlas', 'cargo_lift',
+    ],
+  };
+  const licences = new Set();
+  for (const [kind, equipment] of Object.entries(groups)) {
+    for (const id of equipment) {
+      const definition = requiredTechnology(kind, id);
+      assert.ok(definition, `${kind}:${id} must have a licence`);
+      assert.deepEqual(definition.unlocks, [{ kind, id }]);
+      assert.ok(!licences.has(definition.id), `${definition.id} is shared`);
+      licences.add(definition.id);
+    }
+  }
+});
+
+test('new research unlocks one model and leaves adjacent categories locked', () => {
+  const research = { ...emptyResearch, points: 100, unlocked: ['deep_hand_tools', 'powered_cutting'] };
+  const result = unlockTechnology(research, 'heavy_excavation');
+  assert.ok(result.ok);
+  assert.equal(result.research.points, 88);
+  assert.deepEqual(result.research.unlocked.slice(2), [requiredTechnology('pick', 'heavyDrill').id]);
+  assert.ok(!result.research.unlocked.includes(requiredTechnology('vehicle', 'industrial').id));
+  assert.equal(unlockTechnology(result.research, 'deep_excavation').ok, false);
+  assert.equal(unlockTechnology(result.research, 'percussion_mining').ok, false);
+});
+
+test('migrating old bundled licences preserves every previously unlocked item exactly once', () => {
+  const previous = Object.freeze([
+    'deep_hand_tools', 'heavy_excavation', 'mantle_excavation', 'percussion_mining',
+    'freight_handling', 'field_surveys', 'grid_storage',
+  ]);
+  const upgraded = upgradeLegacyUnlocks(previous);
+  assert.deepEqual(upgraded.slice(0, previous.length), previous);
+  assert.deepEqual(upgraded.slice(previous.length), [
+    'industrial_excavation', 'earthbreaker_licence', 'freight_storage', 'industrial_lighting',
+  ]);
+  assert.deepEqual(upgradeLegacyUnlocks(upgraded), upgraded);
+  for (const [kind, id] of [
+    ['pick', 'heavyDrill'], ['vehicle', 'industrial'],
+    ['pick', 'geoDrill'], ['vehicle', 'earthbreaker'], ['build', 'splitter'],
+    ['build', 'warehouse'], ['scanner', 'portable'], ['light', 'industrial'],
+  ]) {
+    assert.ok(upgraded.includes(requiredTechnology(kind, id).id));
+  }
+  assert.equal(upgraded.includes('leviathan_licence'), false);
+  assert.equal(TECHNOLOGIES.percussion_mining.legacy, true);
 });

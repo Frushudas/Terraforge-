@@ -1,7 +1,8 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const controlsMatch = '(pointer: coarse)';
-const heldKeys = ['left', 'right', 'up', 'down', 'jump', 'mine'];
-const constructionIcons = { brick: 'block', platform: 'catwalk', light: 'lamp', machine: 'machinery', miner: 'machinery', scanner: 'radar' };
+const heldKeys = ['jump', 'mine'];
+const STICK_DEAD_ZONE = 0.12;
+const constructionIcons = { brick: 'block', platform: 'catwalk', light: 'lamp', machine: 'machinery', miner: 'machinery', scanner: 'radar', vehicle: 'rig', cargo_lift: 'lift', cargoLift: 'lift' };
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
 function element(tag, className, value) {
@@ -56,6 +57,9 @@ export class UI {
     this.researchReadout = this.shell.querySelector('.research-readout');
     this.held = Object.fromEntries(heldKeys.map((key) => [key, false]));
     this.pointers = new Map();
+    this.axis = { x: 0, y: 0 };
+    this.stick = this.shell.querySelector('#touch-joystick');
+    this.stickPointer = null;
     this.controlMode = '';
     this.pauseButton = this.shell.querySelector('[data-action="pause"]');
     this.media = window.matchMedia(controlsMatch);
@@ -71,8 +75,15 @@ export class UI {
       button.addEventListener('pointerdown', (event) => this.startHold(event, button));
       button.addEventListener('lostpointercapture', (event) => this.endHold(event.pointerId));
     });
-    document.addEventListener('pointerup', (event) => this.endHold(event.pointerId));
-    document.addEventListener('pointercancel', (event) => this.endHold(event.pointerId));
+    this.stick.addEventListener('pointerdown', (event) => this.startStick(event));
+    this.stick.addEventListener('lostpointercapture', (event) => this.endStick(event.pointerId));
+    document.addEventListener('pointermove', (event) => this.dragStick(event));
+    const release = (event) => {
+      this.endHold(event.pointerId);
+      this.endStick(event.pointerId);
+    };
+    document.addEventListener('pointerup', release);
+    document.addEventListener('pointercancel', release);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.resetHeld();
     });
@@ -104,7 +115,50 @@ export class UI {
     }
   }
 
+  startStick(event) {
+    if (this.isOpen || this.stickPointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    event.preventDefault();
+    this.stickPointer = event.pointerId;
+    const bounds = this.stick.getBoundingClientRect();
+    this.stickOrigin = {
+      x: bounds.left + bounds.width / 2,
+      y: bounds.top + bounds.height / 2,
+      radius: Math.max(1, Math.min(bounds.width, bounds.height) * 0.29),
+    };
+    this.stick.classList.add('is-held');
+    try { this.stick.setPointerCapture?.(event.pointerId); } catch { /* The pointer may already have ended. */ }
+    this.dragStick(event);
+  }
+
+  dragStick(event) {
+    if (this.stickPointer !== event.pointerId) return;
+    const { x, y, radius } = this.stickOrigin;
+    const dx = event.clientX - x;
+    const dy = event.clientY - y;
+    const distance = Math.hypot(dx, dy);
+    const directionX = distance > 0 ? dx / distance : 0;
+    const directionY = distance > 0 ? dy / distance : 0;
+    const length = Math.min(1, distance / radius);
+    const power = Math.max(0, (length - STICK_DEAD_ZONE) / (1 - STICK_DEAD_ZONE));
+    this.axis.x = power ? directionX * power : 0;
+    this.axis.y = power ? directionY * power : 0;
+    this.stick.style.setProperty('--joystick-x', `${directionX * length * radius}px`);
+    this.stick.style.setProperty('--joystick-y', `${directionY * length * radius}px`);
+  }
+
+  endStick(pointerId) {
+    if (this.stickPointer === null || this.stickPointer !== pointerId) return;
+    this.stickPointer = null;
+    if (this.stick.hasPointerCapture?.(pointerId)) this.stick.releasePointerCapture(pointerId);
+    this.axis.x = 0;
+    this.axis.y = 0;
+    this.stick.style.removeProperty('--joystick-x');
+    this.stick.style.removeProperty('--joystick-y');
+    this.stick.classList.remove('is-held');
+  }
+
   resetHeld(key) {
+    if (!key) this.endStick(this.stickPointer);
     for (const [pointerId, button] of this.pointers) {
       if (key && key !== button.dataset.hold) continue;
       if (button.hasPointerCapture?.(pointerId)) button.releasePointerCapture(pointerId);
@@ -144,7 +198,7 @@ export class UI {
       els['pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     }
     this.renderInstruments(state.scanner, state.scanCooldown, state.drillEnergy, paused);
-    this.renderBuild(state.buildMode, state.removeMode, state.buildLabel, paused);
+    this.renderBuild(state.buildMode, state.removeMode, state.buildLabel, state.cableMode, paused);
     this.renderHint(state.hint, paused ? null : state.nearbyShop);
     if (state.objective) this.renderObjective(state.objective);
     if (state.resources) this.renderResources(state.resources);
@@ -178,10 +232,11 @@ export class UI {
     text(els['scan-timer'], `${seconds}s`);
   }
 
-  renderBuild(buildMode, removeMode, buildLabel, paused) {
+  renderBuild(buildMode, removeMode, buildLabel, cableMode, paused) {
     const els = this.elements;
     const building = Boolean(buildMode);
     const removing = building && Boolean(removeMode);
+    const wiring = building && !removing && Boolean(cableMode);
     const changingMode = this.building !== building;
     const showPlace = building && this.controlMode === 'mobile';
     if (changingMode) {
@@ -200,7 +255,8 @@ export class UI {
     els['touch-place'].disabled = !showPlace || paused;
     if (!building) return;
     text(els['build-selection'], removing ? 'Removal mode' : buildLabel ?? 'Construction');
-    text(els['build-instruction'], showPlace ? 'Tap terrain to aim' : removing ? 'Right-click to remove' : 'Right-click to place');
+    text(els['build-instruction'], wiring ? 'Drag between power connectors' : showPlace ? 'Tap terrain to aim'
+      : removing ? 'Right-click to remove' : 'Right-click to place');
     text(els['touch-place-label'], removing ? 'Remove' : 'Place');
     const placeIcon = removing ? '#icon-remove' : '#icon-place';
     if (els['touch-place-icon'].getAttribute('href') !== placeIcon) els['touch-place-icon'].setAttribute('href', placeIcon);
@@ -386,10 +442,18 @@ export class UI {
     const info = element('div', 'dialog-item-info');
     info.append(element('h3', null, item.name ?? item.label));
     if (item.description) info.append(element('p', null, item.description));
-    if (item.icon || item.color) {
-      const glyph = icon(item.icon, 'ore');
-      setColor(glyph, item.color);
-      row.append(glyph);
+    if (item.preview || item.icon || item.color) {
+      const preview = typeof item.preview === 'string' ? { icon: item.preview } : item.preview;
+      const glyph = icon(preview?.icon ?? item.icon, 'ore');
+      setColor(glyph, preview?.color ?? item.color);
+      if (preview) {
+        const frame = element('div', 'dialog-preview');
+        setColor(frame, preview.color ?? item.color);
+        frame.append(glyph);
+        row.append(frame);
+      } else {
+        row.append(glyph);
+      }
     }
     row.append(info);
     if (item.meta !== undefined) row.append(element('div', 'dialog-item-meta', item.meta));

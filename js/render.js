@@ -1,6 +1,7 @@
 import { TILE, MAT, MATERIALS } from './world.js';
 import { BUILD, resourceInfo } from './industry.js';
 import { VEHICLES } from './equipment.js';
+import { BATTERIES, CABLES } from './power.js';
 
 const ROTATION = Math.PI * 2;
 
@@ -12,6 +13,7 @@ const SHOP_COLORS = {
     machinery: { wall: '#7e8981', shadow: '#4d5e59', roof: '#567477', trim: '#d8d1a5' },
     vehicle: { wall: '#b1874b', shadow: '#675139', roof: '#9b6b46', trim: '#f1cc7d' },
     technology: { wall: '#7f989a', shadow: '#4f686e', roof: '#536f80', trim: '#cde4cc' },
+    research: { wall: '#847683', shadow: '#5e5263', roof: '#6f5c76', trim: '#ead4b0' },
   },
   highland: {
     outfitter: { wall: '#798789', shadow: '#525f64', roof: '#4e6f79', trim: '#d8d1af' },
@@ -513,6 +515,104 @@ function drawDirection(ctx, x, y, dir, color) {
   ctx.restore();
 }
 
+function drawCable(ctx, link, bounds, color, weight, preview, utilization = 0) {
+  if (!link.from || !link.to) return;
+  const x1 = (link.from.x + .55) * TILE;
+  const y1 = (link.from.y + .34) * TILE;
+  const x2 = (link.to.x + .55) * TILE;
+  const y2 = (link.to.y + .34) * TILE;
+  const slack = Math.min(7, Math.abs(x2 - x1) / 30);
+  if (Math.max(x1, x2) < bounds.left - 4 || Math.min(x1, x2) > bounds.right + 4
+    || Math.max(y1, y2) + slack < bounds.top - 4 || Math.min(y1, y2) > bounds.bottom + 4) return;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo((x1 + x2) / 2, (y1 + y2) / 2 + slack, x2, y2);
+  ctx.strokeStyle = '#292b30';
+  ctx.lineWidth = weight + 2;
+  ctx.stroke();
+  if (preview) ctx.setLineDash([6, 4]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = weight;
+  ctx.stroke();
+  if (utilization > 0) {
+    ctx.globalAlpha = .32 + .46 * clamp(utilization, 0, 1);
+    ctx.setLineDash([4, 9]);
+    ctx.strokeStyle = '#fff0bd';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  for (const [x, y] of [[x1, y1], [x2, y2]]) {
+    rect(ctx, x - 3, y - 3, 6, 6, '#2b3232');
+    rect(ctx, x - 2, y - 2, 4, 4, color);
+    if (utilization > 0) rect(ctx, x - 1, y - 1, 2, 2, '#fff0bd');
+  }
+  ctx.restore();
+}
+
+function drawCharger(ctx, machine, x, y, w, h, infrastructure) {
+  const job = infrastructure?.charging?.find(entry => entry.x === machine.x && entry.y === machine.y);
+  const cell = job && infrastructure.cell(job.cell);
+  const model = cell && BATTERIES[cell.type];
+  const center = x + w / 2;
+  const bottom = y + h;
+  const dockWidth = Math.min(30, w - 8);
+  const active = machine.active;
+  const lamp = active ? '#beeab1' : model ? '#dba668' : '#627573';
+  rect(ctx, center - dockWidth / 2, bottom - 16, dockWidth, 10, '#394b4b');
+  rect(ctx, center - dockWidth / 2 + 2, bottom - 8, dockWidth - 4, 2, '#b0bda6');
+  rect(ctx, center - dockWidth / 2, bottom - 16, 2, 9, '#b4c6a9');
+  rect(ctx, center + dockWidth / 2 - 2, bottom - 16, 2, 9, '#b4c6a9');
+  rect(ctx, x + w - 7, y + 7, 3, 3, lamp);
+  if (!model) return;
+  const width = Math.min(14, dockWidth - 4);
+  const bar = Math.round((width - 4) * clamp(cell.charge / model.capacity, 0, 1));
+  rect(ctx, center - width / 2, bottom - 14, width, 6, '#788678');
+  rect(ctx, center - width / 2 + 2, bottom - 12, width - 4, 2, '#4d5a50');
+  rect(ctx, center - width / 2 + 2, bottom - 12, bar, 2, lamp);
+}
+
+function drawLiftStation(ctx, x, y, build, active) {
+  const width = build.w * TILE;
+  const height = build.h * TILE;
+  rect(ctx, x + 1, y + 2, 4, height - 3, '#4f5c69');
+  rect(ctx, x + width - 5, y + 2, 4, height - 3, '#4f5c69');
+  rect(ctx, x + 3, y + 4, 1, height - 6, build.color);
+  rect(ctx, x + width - 4, y + 4, 1, height - 6, build.color);
+  rect(ctx, x + 1, y + height - 4, width - 2, 3, '#515955');
+  rect(ctx, x + 4, y + height - 4, width - 8, 1, '#c2b49a');
+  rect(ctx, x + 5, y + 3, 4, 4, '#323d44');
+  rect(ctx, x + 6, y + 4, 2, 2, active ? '#c1e39e' : '#9a8161');
+}
+
+function drawTransit(ctx, game, actor, bounds) {
+  const trip = game.transit;
+  if (!trip) return;
+  const station = game.factory?.at(trip.x, trip.fromY);
+  const build = BUILD[station?.id];
+  if (build?.kind !== 'lift') return;
+  const x = trip.x * TILE;
+  const width = build.w * TILE;
+  if (x + width < bounds.left || x > bounds.right) return;
+  const minY = Math.max(bounds.top, Math.min(trip.fromY, trip.toY) * TILE);
+  const maxY = Math.min(bounds.bottom, (Math.max(trip.fromY, trip.toY) + build.h) * TILE);
+  if (maxY > minY) {
+    rect(ctx, x + 2, minY, 2, maxY - minY, '#79889a');
+    rect(ctx, x + width - 4, minY, 2, maxY - minY, '#79889a');
+  }
+  const floor = Math.round(actor.y + actor.height);
+  if (floor < bounds.top - 6 || floor > bounds.bottom + 6) return;
+  rect(ctx, x + 1, floor - 4, width - 2, 5, '#46535b');
+  rect(ctx, x + 2, floor - 4, width - 4, 1, build.color);
+  for (let offset = 5; offset < width - 4; offset += 8) {
+    rect(ctx, x + offset, floor - 2, 3, 2, '#cfb17d');
+  }
+  rect(ctx, x + 2, floor - 8, 4, 4, station.powered ? '#c1e39e' : '#ca9c64');
+}
+
 function drawFreight(ctx, x, y, info) {
   rect(ctx, x, y + 1, 6, 5, '#263134');
   rect(ctx, x + 1, y, 4, 4, info?.accent ?? info?.color ?? '#dbb77b');
@@ -589,11 +689,15 @@ function drawConveyor(ctx, machine, build, x, y, clock) {
   drawFreight(ctx, px, py, info);
 }
 
-function drawFactoryObject(ctx, machine, build, clock, lights = null) {
+function drawFactoryObject(ctx, machine, build, clock, lights = null, infrastructure) {
   const x = machine.x * TILE;
   const y = machine.y * TILE;
   if (build.kind === 'belt') {
     drawConveyor(ctx, machine, build, x, y, clock);
+    return;
+  }
+  if (build.kind === 'lift') {
+    drawLiftStation(ctx, x, y, build, machine.active);
     return;
   }
   const w = build.w * TILE;
@@ -612,7 +716,9 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null) {
   rect(ctx, x + 4, top + 4, 2, 2, working ? '#e5c27d' : '#655e53');
   rect(ctx, x + w - 6, top + 4, 2, 2, working ? '#b0d7a2' : '#55534a');
 
-  if (build.kind === 'miner') {
+  if (build.kind === 'charger') {
+    drawCharger(ctx, machine, x, y, w, h, infrastructure);
+  } else if (build.kind === 'miner') {
     rect(ctx, cx - 4, top - 2, 8, h - 6, '#415456');
     rect(ctx, cx - 2, top, 2, h - 7, '#899d94');
     const pitch = working ? Math.floor(clock * 21) % 4 : 0;
@@ -1175,8 +1281,14 @@ export class Renderer {
       const build = BUILD[object.id];
       if (!build || object.x * TILE > bounds.right || (object.x + build.w) * TILE < bounds.left
         || object.y * TILE > bounds.bottom || (object.y + build.h) * TILE < bounds.top) continue;
-      drawFactoryObject(ctx, object, build, clock, lights);
+      drawFactoryObject(ctx, object, build, clock, lights, game.infrastructure);
     }
+    const network = game.network;
+    for (const link of network?.links ?? []) {
+      const cable = CABLES[link.id];
+      if (cable) drawCable(ctx, link, bounds, cable.color, 1.5 + cable.rank * .28, false, network.utilization?.(link));
+    }
+    drawTransit(ctx, game, actor, bounds);
     drawCracks(ctx, game.mining);
     for (const rig of game.vehicles ?? []) {
       const model = VEHICLES[rig.id];
@@ -1203,8 +1315,15 @@ export class Renderer {
     ctx.translate(-camera.x, -camera.y);
     drawSurvey(ctx, game.scan, bounds);
     const preview = game.placedPreview;
-    if (preview) {
+    const cablePreview = game.cablePreview;
+    if (cablePreview) {
+      const color = cablePreview.valid ? (game.removeMode ? '#f0ce84' : '#a9d8ae') : '#f29886';
+      drawCable(ctx, cablePreview, bounds, color, 2, true);
+    } else if (preview) {
       this.placement(preview, clock);
+    } else if (game.cableMode && game.target && game.factory?.at(game.target.tx, game.target.ty)) {
+      const canConnect = game.canReach(game.target.tx, game.target.ty, 5.5);
+      drawTarget(ctx, game.target, canConnect ? '#d9c38b' : '#8a8076');
     } else if (!rider && game.target && !game.buildMode && game.world.get(game.target.tx, game.target.ty) !== MAT.AIR) {
       const active = game.target.valid !== false;
       drawTarget(ctx, game.target, active ? '#e4be85' : '#8a8076', active ? 'rgba(224,182,124,.082)' : undefined);
