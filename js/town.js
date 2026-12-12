@@ -36,7 +36,8 @@ export const SHOPS = Object.freeze([
   }),
   Object.freeze({
     id: 'rustwater-hardware', name: 'Frame & Rail', type: 'construction', district: 'Rustwater Outpost',
-    x: 620, y: -93, w: 158, h: 93, doorX: 699, kits: Object.freeze(['ladder', 'block', 'platform', 'lamp', 'crate']),
+    x: 620, y: -93, w: 158, h: 93, doorX: 699, kits: Object.freeze(['ladder', 'block', 'platform', 'lamp', 'crate',
+      'reinforcement', 'reinforcement_2', 'reinforcement_3', 'reinforcement_4', 'reinforcement_5']),
   }),
   Object.freeze({
     id: 'rustwater-machinery', name: 'Foundry Supply', type: 'machinery', district: 'Rustwater Outpost',

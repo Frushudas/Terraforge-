@@ -9,7 +9,7 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | `version` | Portable save schema version, currently `4` |
 | `gameVersion` | Game release that wrote the save |
 | `worldGenerationVersion` | Algorithm for regenerating unchanged cells, currently `1` |
-| `world` | Seed, terrain generation metadata, and sparse tile edits |
+| `world` | Seed, geological generation, sparse terrain edits and reinforcement, and earthquake dates |
 | `player` | World position in pixels and facing direction |
 | `inventory` | Item identifiers and stack counts |
 | `stats` | Mining, depth, trading, and construction totals, including `placed` and `machines` |
@@ -21,10 +21,13 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | `vehicles` | Optional list of purchased rigs with model identifiers, positions, facing, and cargo |
 | `mounted` | Optional index into `vehicles`, or `null` when the player is on foot |
 | `gear` | Optional equipment state. `light` and `scanner` identify equipped devices, `lights` and `scanners` list owned devices, and `energy` stores the handheld drill battery charge. |
+| `recovery` | Optional map of item identifiers to counts awaiting collection after a quake |
 | `settings` | Control mode, audio toggle, and volume |
 | `rescueWait` | Remaining recovery cooldown in active-game seconds |
 
 Terrain edits use `["chunkX,chunkY", [[cellIndex, tileId], …]]`. Each chunk is 32 × 32 cells and its cell index is row-major. A saved tile identifier of `0` marks an excavated cell. The world seed and generation version recreate every untouched cell.
+
+Reinforcement uses the same chunk and cell-index pairs with a bracing tier in place of the tile ID. The saved `nextEarthquakeAt` and `lastEarthquakeAt` fields use Unix time in milliseconds. `world.events` records the recent geological events for the journal. Overdue events update the geological generation when the save loads.
 
 Factory progress resumes from saved machine state during active play. The elapsed time between game sessions never advances production.
 

@@ -1,10 +1,10 @@
 import { LIGHTS, SCANNERS, VEHICLES } from './equipment.js';
-import { validateFactorySnapshot } from './industry.js';
+import { BUILD, resourceInfo, validateFactorySnapshot } from './industry.js';
 import { PICKS } from './town.js';
-import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
+import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isCalendarDate } from './world.js';
 
 export const SAVE_VERSION = 4;
-export const GAME_VERSION = '0.7.0';
+export const GAME_VERSION = '0.8.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
@@ -54,8 +54,34 @@ function range(value, minimum, maximum, field) {
 }
 
 function date(value, field) {
-  if (value === null) return null;
-  return count(value, field);
+  if (value !== null && !isCalendarDate(value)) invalid(field);
+  return value;
+}
+
+function quakeHistory(source, generation, lastEarthquakeAt) {
+  if (source === undefined) {
+    return generation > 0 && lastEarthquakeAt !== null
+      ? [{ type: 'earthquake', at: lastEarthquakeAt, generation }] : [];
+  }
+  if (!Array.isArray(source)) invalid('earthquake history');
+  let previousAt = -1;
+  let previousGeneration = 0;
+  const events = Array.from(source, entry => {
+    const event = record(entry, 'earthquake event');
+    if (event.type !== 'earthquake' || !isCalendarDate(event.at) || event.at <= previousAt ||
+      !Number.isSafeInteger(event.generation) || event.generation <= previousGeneration || event.generation > generation) {
+      invalid('earthquake history');
+    }
+    previousAt = event.at;
+    previousGeneration = event.generation;
+    return { type: 'earthquake', at: event.at, generation: event.generation };
+  });
+  if (events.length) {
+    if (previousAt !== lastEarthquakeAt || previousGeneration !== generation) invalid('latest earthquake');
+  } else if (generation > 0 && lastEarthquakeAt !== null) {
+    invalid('earthquake history');
+  }
+  return events;
 }
 
 function chunkEdits(value, reinforcement = false) {
@@ -97,6 +123,15 @@ function inventoryCounts(value) {
   return Object.fromEntries(entries);
 }
 
+function recoveryCounts(value = {}) {
+  const entries = Object.entries(record(value, 'recovery locker'));
+  for (const [key, units] of entries) {
+    if (!own(BUILD, key) && !resourceInfo(key)) invalid('recovery item identifier');
+    count(units, 'recovery item count');
+  }
+  return Object.fromEntries(entries);
+}
+
 function validateFields(input, legacy) {
   const gameVersion = input.gameVersion ?? (legacy ? GAME_VERSION : undefined);
   if (typeof gameVersion !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)*$/.test(gameVersion)) invalid('game version');
@@ -110,10 +145,11 @@ function validateFields(input, legacy) {
   const stats = record(input.stats ?? (legacy ? {} : undefined), 'field statistics');
   const settings = record(input.settings ?? (legacy ? {} : undefined), 'settings');
   if (!Number.isSafeInteger(world.seed) && (typeof world.seed !== 'string' || !world.seed.trim())) invalid('world seed');
+  const generation = count(world.generation ?? (legacy ? 0 : undefined), 'world generation');
   const nextEarthquakeAt = date(world.nextEarthquakeAt ?? null, 'next earthquake date');
   const lastEarthquakeAt = date(world.lastEarthquakeAt ?? null, 'last earthquake date');
   if (nextEarthquakeAt === 0) invalid('next earthquake date');
-  if (nextEarthquakeAt !== null && lastEarthquakeAt !== null && nextEarthquakeAt < lastEarthquakeAt) invalid('earthquake schedule');
+  if (nextEarthquakeAt !== null && lastEarthquakeAt !== null && nextEarthquakeAt <= lastEarthquakeAt) invalid('earthquake schedule');
   const mapFacing = player.facing ?? (legacy ? 1 : undefined);
   if (mapFacing !== -1 && mapFacing !== 1) invalid('player direction');
   const controls = settings.controls ?? (legacy ? 'auto' : undefined);
@@ -125,9 +161,10 @@ function validateFields(input, legacy) {
     worldGenerationVersion: worldVersion,
     world: {
       seed: world.seed,
-      generation: count(world.generation ?? (legacy ? 0 : undefined), 'world generation'),
+      generation,
       nextEarthquakeAt,
       lastEarthquakeAt,
+      events: quakeHistory(world.events, generation, lastEarthquakeAt),
       edits: chunkEdits(world.edits ?? (legacy ? [] : undefined)),
       reinforced: chunkEdits(world.reinforced ?? [], true),
     },
@@ -226,6 +263,7 @@ function validateCurrent(input) {
     kitGranted: input.kitGranted,
     ...validateVehicles(input.vehicles, input.mounted),
     gear: validateGear(input.gear),
+    recovery: recoveryCounts(input.recovery),
     stats: {
       ...core.stats,
       placed: count(input.stats.placed, 'construction count'),

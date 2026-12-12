@@ -17,9 +17,9 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const count = value => Number.isSafeInteger(value) ? Math.max(0, value) : 0;
 
 export class Game {
-  constructor(saved = {}, seed = START_SEED) {
+  constructor(saved = {}, seed = START_SEED, now = Date.now()) {
     saved ??= {};
-    this.world = new World(seed, saved.world);
+    this.world = new World(seed, saved.world, now);
     this.player = createPlayer(saved.player);
     this.inventory = Object.create(null);
     for (const [key, amount] of Object.entries(saved.inventory ?? {})) {
@@ -32,6 +32,9 @@ export class Game {
     }
     this.factory = new Factory(saved.factory);
     this.factoryElapsed = 0;
+    this.recovery = { ...saved.recovery };
+    this.quakeStrength = 0;
+    this.eventNotice = '';
     this.vehicles = (saved.vehicles ?? []).filter(vehicle => VEHICLES[vehicle.id]).map(vehicle => ({
       ...createVehicle(vehicle.id, vehicle.x, vehicle.y), facing: vehicle.facing, cargo: { ...vehicle.cargo },
     }));
@@ -63,8 +66,7 @@ export class Game {
     this.lastNoticeAt = -100;
     this.noticeText = '';
     this.footstepAt = 0;
-    if (this.rig && !bodyIsBlocked(this.world, this.rig)) this.syncRider();
-    else if (this.rig || bodyIsBlocked(this.world, this.player)) this.resetPosition();
+    if (!this.checkCalendar(now)) this.ensureSafePosition();
   }
 
   get depth() {
@@ -156,6 +158,7 @@ export class Game {
       equippedPick: this.equippedPick,
       kitGranted: true,
       factory: this.factory.snapshot(),
+      recovery: { ...this.recovery },
       vehicles: this.vehicles.map(({ id, x, y, facing, cargo }) => ({ id, x, y, facing, cargo: { ...cargo } })),
       mounted: this.mounted,
       gear: { ...this.gear, lights: this.gear.lights.slice(), scanners: this.gear.scanners.slice() },
@@ -417,6 +420,68 @@ export class Game {
     this.camera.ready = false;
   }
 
+  ensureSafePosition() {
+    let rigsMoved = 0;
+    for (const rig of this.vehicles) {
+      if (!bodyIsBlocked(this.world, rig)) continue;
+      this.parkRecoveredRig(rig);
+      rigsMoved++;
+    }
+    if (this.rig) this.syncRider();
+    else if (bodyIsBlocked(this.world, this.player)) {
+      this.resetPosition();
+      return true;
+    }
+    if (rigsMoved) this.camera.ready = false;
+    return rigsMoved > 0;
+  }
+
+  parkRecoveredRig(rig) {
+    const clearOfOtherRigs = point => this.vehicles.every(other => other === rig
+      || point.x >= other.x + other.width + 12 || point.x + point.width + 12 <= other.x
+      || point.y >= other.y + other.height || point.y + point.height <= other.y);
+    for (let x = 1260; x < 6080; x += 32) {
+      if (x + rig.width > 1438 && x < 1600) continue;
+      const tiles = Array.from({ length: Math.ceil(rig.width / TILE) + 1 },
+        (_, offset) => this.world.surfaceY(tileAt(x) + offset));
+      const y = Math.min(...tiles) * TILE - rig.height;
+      const point = { x, y, width: rig.width, height: rig.height };
+      if (bodyIsBlocked(this.world, point) || !clearOfOtherRigs(point)) continue;
+      Object.assign(rig, { x, y, vx: 0, vy: 0, active: false, work: [] });
+      return;
+    }
+    Object.assign(rig, { x: 1300, y: -5 * TILE - rig.height, vx: 0, vy: 0, active: false, work: [] });
+  }
+
+  checkCalendar(now = Date.now()) {
+    let recovered = 0;
+    let moved = false;
+    const changed = this.world.tickCalendar(now, () => {
+      recovered += this.factory.onQuake(this.world, this.recovery);
+      moved = this.ensureSafePosition() || moved;
+    });
+    if (!changed) return false;
+    this.quakeStrength = 1;
+    this.scan = null;
+    this.mining = null;
+    const details = [];
+    if (recovered) details.push(`${recovered} installation${recovered === 1 ? '' : 's'} sent to Recovery`);
+    if (moved) details.push('crew or rigs moved to safe ground');
+    this.eventNotice = `Earthquake · unreinforced terrain shifted${details.length ? `. ${details.join(' · ')}` : ''}.`;
+    this.audio.rumble();
+    this.announce(this.eventNotice);
+    return true;
+  }
+
+  collectRecovery() {
+    const entries = Object.entries(this.recovery);
+    if (!entries.length || entries.some(([key, amount]) => !Number.isSafeInteger((this.inventory[key] ?? 0) + amount))) return false;
+    for (const [key, amount] of entries) this.inventory[key] = (this.inventory[key] ?? 0) + amount;
+    this.recovery = {};
+    this.audio.confirm();
+    return true;
+  }
+
   rescue() {
     if (this.depth < 2 || this.rescueWait > 0) return false;
     for (const key of Object.keys(this.inventory)) {
@@ -528,6 +593,7 @@ export class Game {
 
   update(dt, input) {
     this.time += dt;
+    this.quakeStrength = Math.max(0, this.quakeStrength - dt / 2);
     this.scanCooldown = Math.max(0, this.scanCooldown - dt);
     if (this.scan) {
       this.scan.remaining -= dt;

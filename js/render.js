@@ -446,6 +446,36 @@ function drawSurfaceGrass(ctx, tx, ty, type) {
   }
 }
 
+function drawBracing(ctx, world, tx, ty, open) {
+  const x = tx * TILE;
+  const y = ty * TILE;
+  const beam = open ? '#765f49' : '#695646';
+  const edge = open ? '#baa27a' : '#a98e62';
+  if (open) rect(ctx, x, y, TILE, TILE, 'rgba(117,107,79,.17)');
+
+  if (!world.isReinforced(tx, ty - 1)) {
+    rect(ctx, x, y, TILE, 3, beam);
+    rect(ctx, x, y + 1, TILE, 1, edge);
+  }
+  if (!world.isReinforced(tx, ty + 1)) {
+    rect(ctx, x, y + TILE - 3, TILE, 3, beam);
+    rect(ctx, x, y + TILE - 2, TILE, 1, edge);
+  }
+  if (!world.isReinforced(tx - 1, ty)) {
+    rect(ctx, x, y, 3, TILE, beam);
+    rect(ctx, x + 1, y, 1, TILE, edge);
+  }
+  if (!world.isReinforced(tx + 1, ty)) {
+    rect(ctx, x + TILE - 3, y, 3, TILE, beam);
+    rect(ctx, x + TILE - 2, y, 1, TILE, edge);
+  }
+
+  rect(ctx, x + 2, y + 2, 4, 3, beam);
+  rect(ctx, x + 3, y + 2, 2, 1, edge);
+  rect(ctx, x + TILE - 6, y + TILE - 5, 4, 3, beam);
+  rect(ctx, x + TILE - 5, y + TILE - 4, 2, 1, edge);
+}
+
 function drawInfrastructure(ctx, id, x, y, lights = null) {
   if (id === MAT.LADDER) {
     rect(ctx, x + 5, y, 3, 24, '#8e6949');
@@ -852,6 +882,19 @@ function drawSurvey(ctx, scan, bounds) {
   ctx.restore();
 }
 
+function drawQuakeDust(ctx, width, height, strength) {
+  if (!(strength > 0)) return;
+  const amount = clamp(strength, 0, 1);
+  const middleX = width * .5;
+  const middleY = height * .5;
+  const dust = ctx.createRadialGradient(middleX, middleY, Math.min(width, height) * .19,
+    middleX, middleY, Math.hypot(middleX, middleY));
+  dust.addColorStop(0, 'rgba(190,148,106,0)');
+  dust.addColorStop(.56, 'rgba(190,148,106,0)');
+  dust.addColorStop(1, `rgba(190,148,106,${amount * .28})`);
+  rect(ctx, 0, 0, width, height, dust);
+}
+
 function setCanvasSize(canvas, width, height, ratio) {
   const pixelWidth = Math.round(width * ratio);
   const pixelHeight = Math.round(height * ratio);
@@ -923,10 +966,13 @@ export class Renderer {
         const y = ty * TILE;
         const id = world.get(tx, ty);
         const variant = hash(tx, ty);
-        if (ty >= ground && (id === MAT.AIR || id === MAT.LADDER || id === MAT.LIGHT || id === MAT.PLATFORM)) {
+        const open = !MATERIALS[id]?.solid;
+        const braced = ty >= ground && world.isReinforced(tx, ty);
+        if (ty >= ground && open) {
           ctx.drawImage(this.caves[Math.floor(variant * 4)], x, y);
           if (world.isSolid(tx, ty - 1)) rect(ctx, x, y, TILE, 3, 'rgba(21,24,30,.57)');
           if (world.isSolid(tx - 1, ty)) rect(ctx, x, y, 3, TILE, 'rgba(21,24,30,.44)');
+          if (braced) drawBracing(ctx, world, tx, ty, true);
         }
         if (id === MAT.AIR) continue;
         if (id === MAT.LADDER || id === MAT.LIGHT || id === MAT.PLATFORM) {
@@ -941,12 +987,7 @@ export class Renderer {
           rect(ctx, x + 3, y + 1, 8, 1, 'rgba(185,147,118,.2)');
         }
         if (world.get(tx + 1, ty) === MAT.AIR && ty > ground) rect(ctx, x + TILE - 1, y, 1, TILE, 'rgba(23,26,30,.6)');
-        if (world.isReinforced?.(tx, ty)) {
-          rect(ctx, x + 1, y + 1, 3, 1, '#a98e62');
-          rect(ctx, x + 1, y + 1, 1, 3, '#a98e62');
-          rect(ctx, x + 20, y + 22, 3, 1, '#a98e62');
-          rect(ctx, x + 22, y + 20, 1, 2, '#a98e62');
-        }
+        if (braced) drawBracing(ctx, world, tx, ty, false);
       }
     }
   }
@@ -1078,6 +1119,7 @@ export class Renderer {
     ctx.restore();
 
     this.lighting(game, camera, lights, surfaceY);
+    drawQuakeDust(ctx, width, height, game.quakeStrength);
     ctx.save();
     ctx.translate(-camera.x, -camera.y);
     drawSurvey(ctx, game.scan, bounds);

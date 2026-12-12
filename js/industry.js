@@ -132,6 +132,14 @@ function storeItems(inventory, items) {
   return true;
 }
 
+function* machineItems(machines) {
+  for (const { id, buffer, output } of machines) {
+    yield id;
+    yield* buffer;
+    yield* output;
+  }
+}
+
 function overlapsPlayer(build, x, y, player) {
   if (!player || (build.tile && !build.solid)) return false;
   const width = player.width ?? player.w;
@@ -357,7 +365,7 @@ export class Factory {
     if (!inventory) return failure('Your pack is unavailable.');
     const object = this.at(x, y);
     if (object) {
-      if (!storeItems(inventory, [...object.buffer, ...object.output, object.id])) return failure('Your pack cannot hold the recovered items.');
+      if (!storeItems(inventory, machineItems([object]))) return failure('Your pack cannot hold the recovered items.');
       this.#discard(object);
       return success({ object, build: BUILD[object.id], count: 1 });
     }
@@ -395,9 +403,10 @@ export class Factory {
     return success({ object, count: amount });
   }
 
-  onQuake(world) {
-    let count = 0;
-    for (const object of this.objects.slice()) {
+  onQuake(world, recoveryInventory) {
+    const buriedMachines = [];
+    const resurvey = [];
+    for (const object of this.objects) {
       const build = BUILD[object.id];
       let buried = false;
       for (let dy = 0; dy < build.h && !buried; dy++) {
@@ -407,13 +416,15 @@ export class Factory {
         }
       }
       if (buried) {
-        this.#discard(object);
-        count++;
+        buriedMachines.push(object);
       } else if (build.kind === 'miner' && !world.isReinforced(object.x, object.y + build.h)) {
-        object.drillDepth = 0;
+        resurvey.push(object);
       }
     }
-    return count;
+    if (recoveryInventory !== undefined && !storeItems(recoveryInventory, machineItems(buriedMachines))) return 0;
+    for (const object of buriedMachines) this.#discard(object);
+    for (const object of resurvey) object.drillDepth = 0;
+    return buriedMachines.length;
   }
 
   step(dt, world, canExcavate = unrestricted) {

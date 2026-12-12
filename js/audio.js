@@ -81,6 +81,11 @@ export class FieldAudio {
     if (drilling) this.noiseBurst(430, 0.12, 0.048);
   }
 
+  rumble() {
+    this.tone(53, 28, 0.95, 0.14, 'sine');
+    this.noiseBurst(160, 0.22, 0.11);
+  }
+
   confirm() {
     this.tone(435, 540, 0.12, 0.04);
     this.tone(585, 705, 0.18, 0.037, 'sine', 0.075);

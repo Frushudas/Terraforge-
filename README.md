@@ -54,6 +54,14 @@ Buy brighter lamps and geological scanners at the **Survey Station** in western 
 
 **Highland Forge** sells advanced picks and powered drills for harder rock. Powered drills draw from a battery that recharges during play, and the heavy cutters can widen an excavation.
 
+## Stage 8 earthquakes and reinforcement
+
+The world schedules earthquakes at deterministic intervals of 30–60 real days. Open **Pause → Geology** to see the next date and recent events. When you reopen a world after its due date, missed geological events apply before play resumes. Factory production advances only during active play.
+
+Buy bracing from **Frame & Rail** and reinforce important rooms in Build mode. The placement preview shows the cells the bracing can protect. Use stronger bracing as you go deeper. Permanent reinforcement is available within the upper quarter of the underground world.
+
+After a quake, open **Pause → Recovery** and choose **Recover all** to return recovered equipment and materials to your pack.
+
 ## Save and move a world
 
 Terraforge saves locally during play. Pause and choose **Export Save** to download `terraforge-save.json`. On another device or hosting address, pause and choose **Import Save** to load that file. **Restore Backup** is available in the pause menu for local recovery. [Save format and migrations](./SAVE_FORMAT.md)

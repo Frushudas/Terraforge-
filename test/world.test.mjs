@@ -81,3 +81,87 @@ test('scheduled regeneration preserves surface, reinforcement and the saved cale
   assert.equal(world.get(20, 1), MAT.BRICK);
   assert.ok(world.nextEarthquakeAt > now);
 });
+
+test('catching up processes every scheduled date in order and persists the exact history', () => {
+  const live = new World('TF-0248', {}, START);
+  const saved = live.snapshot();
+  const expected = [];
+  for (let generation = 1; generation <= 6; generation++) {
+    const at = live.nextEarthquakeAt;
+    expected.push({ type: 'earthquake', at, generation });
+    assert.equal(live.tickCalendar(at - 1), false);
+    assert.equal(live.tickCalendar(at), true);
+    assert.ok(live.nextEarthquakeAt - at >= 30 * DAY);
+    assert.ok(live.nextEarthquakeAt - at <= 60 * DAY);
+  }
+
+  const due = expected[expected.length - 1].at;
+  const catchingUp = new World('unused', saved, due);
+  const processed = [];
+  assert.equal(catchingUp.tickCalendar(due, event => {
+    assert.equal(catchingUp.generation, event.generation);
+    assert.equal(catchingUp.lastEarthquakeAt, event.at);
+    assert.deepEqual(catchingUp.events[catchingUp.events.length - 1], event);
+    processed.push(event);
+  }), true);
+  assert.deepEqual(processed, expected);
+  assert.deepEqual(catchingUp.snapshot(), live.snapshot());
+
+  const reloaded = new World('unused', JSON.parse(JSON.stringify(catchingUp.snapshot())), due + 2 * DAY);
+  assert.deepEqual(reloaded.events, expected);
+  assert.equal(reloaded.tickCalendar(due, () => assert.fail('Processed an event twice')), false);
+  assert.deepEqual(reloaded.snapshot(), catchingUp.snapshot());
+});
+
+test('older saves recover their known event and the calendar retains long histories', () => {
+  const world = new World('TF-0248', {}, START);
+  for (let n = 0; n < 3; n++) world.tickCalendar(world.nextEarthquakeAt);
+  const current = world.snapshot();
+  const { events, ...legacy } = current;
+  const reloaded = new World('unused', legacy, current.lastEarthquakeAt);
+  assert.deepEqual(reloaded.events, events.slice(-1));
+  assert.equal(reloaded.nextEarthquakeAt, current.nextEarthquakeAt);
+  assert.equal(reloaded.get(14, 127), world.get(14, 127));
+
+  for (let n = 0; n < 750; n++) reloaded.tickCalendar(reloaded.nextEarthquakeAt);
+  const longHistory = reloaded.snapshot();
+  assert.equal(longHistory.events.length, 751);
+  const restored = new World('unused', JSON.parse(JSON.stringify(longHistory)), longHistory.lastEarthquakeAt);
+  assert.deepEqual(restored.snapshot(), longHistory);
+});
+
+test('invalid calendar values do not erase valid records or restart the schedule', () => {
+  const world = new World('TF-0248', {}, START);
+  world.tickCalendar(world.nextEarthquakeAt);
+  world.tickCalendar(world.nextEarthquakeAt);
+  const valid = world.snapshot();
+  const restored = new World('unused', {
+    ...valid,
+    nextEarthquakeAt: valid.lastEarthquakeAt,
+    events: [{ type: 'earthquake', at: Infinity, generation: 1 }, ...valid.events],
+  }, START);
+  assert.deepEqual(restored.snapshot(), valid);
+  assert.equal(restored.tickCalendar(Number.MAX_SAFE_INTEGER), false);
+  assert.equal(restored.quake(valid.lastEarthquakeAt), null);
+  assert.deepEqual(restored.snapshot(), valid);
+});
+
+test('reinforcement also respects the local 25 percent cutoff in hills and restored saves', () => {
+  const world = new World('TF-0248', {}, START);
+  const x = Array.from({ length: 950 }, (_, i) => -100 - i).find(column => world.surfaceY(column) < 0);
+  const y = REINFORCEMENT_LIMIT;
+  assert.ok(Number.isInteger(x));
+  assert.ok(world.depthAt(x, y) > REINFORCEMENT_LIMIT);
+  assert.equal(world.reinforce(x, y, 5), false);
+  const cx = Math.floor(x / CHUNK_SIZE);
+  const cy = Math.floor(y / CHUNK_SIZE);
+  const index = (y - cy * CHUNK_SIZE) * CHUNK_SIZE + x - cx * CHUNK_SIZE;
+  const data = world.snapshot();
+  data.reinforced = [[`${cx},${cy}`, [[index, 5]]]];
+  data.edits = [[`${cx},${cy}`, [[index, MAT.LADDER]]]];
+  const restored = new World('unused', data, START);
+  assert.equal(restored.isReinforced(x, y), false);
+  assert.equal(restored.get(x, y), MAT.LADDER);
+  restored.tickCalendar(restored.nextEarthquakeAt);
+  assert.notEqual(restored.get(x, y), MAT.LADDER);
+});

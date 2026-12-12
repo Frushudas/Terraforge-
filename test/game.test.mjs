@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../js/game.js';
-import { MAT, TILE } from '../js/world.js';
+import { MAT, TILE, World } from '../js/world.js';
 
 const idle = { x: 0, y: 0, mine: false, run: false };
 function advance(game, frames, input = idle) {
@@ -202,4 +202,36 @@ test('survey gear widens the headlamp and shows time-limited, approximate return
   const restored = new Game(game.snapshot());
   assert.equal(restored.gear.light, 'improved');
   assert.equal(restored.gear.scanner, 'radar');
+});
+
+test('an overdue earthquake settles the terrain and recovers buried machines without production', () => {
+  const now = 1_800_000_000_000;
+  const game = new Game({ credits: 21, inventory: { crate: 2, copper: 4 } }, 'quake-test', now);
+  const y = 21;
+  const future = new World(game.world.seed, game.world.snapshot(), now);
+  future.tickCalendar(game.world.nextEarthquakeAt);
+  const x = Array.from({ length: 60 }, (_, i) => i + 19).find(tx =>
+    future.isSolid(tx, y) && future.isSolid(tx, y + 1) && future.isSolid(tx + 1, y));
+  assert.ok(Number.isInteger(x));
+  game.world.set(x, y, MAT.AIR);
+  game.world.set(x, y + 1, MAT.AIR);
+  game.world.set(x + 1, y, MAT.AIR);
+  game.world.reinforce(x + 1, y, 1);
+  assert.equal(game.factory.place('crate', x, y, 1, game.world, game.inventory).ok, true);
+  assert.equal(game.factory.place('crate', x + 1, y, 1, game.world, game.inventory).ok, true);
+  game.factory.insert(x, y, 'copper', 2, game.inventory);
+  game.player.x = x * TILE + 3;
+  game.player.y = y * TILE + 1;
+  const due = game.world.nextEarthquakeAt;
+  const restored = new Game(game.snapshot(), undefined, due);
+  assert.equal(restored.world.events.at(-1).at, due);
+  assert.equal(restored.world.isSolid(x, y), true);
+  assert.equal(restored.world.get(x + 1, y), MAT.AIR);
+  assert.equal(restored.factory.at(x + 1, y).id, 'crate');
+  assert.deepEqual(restored.recovery, { crate: 1, copper: 2 });
+  assert.equal(restored.credits, 21);
+  assert.equal(restored.depth, 0);
+  assert.equal(restored.collectRecovery(), true);
+  assert.equal(restored.collectRecovery(), false);
+  assert.equal(restored.inventory.copper, 4);
 });

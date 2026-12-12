@@ -1,5 +1,11 @@
 # Terraforge changelog
 
+## 0.8.0 · Stage 8 playtest
+
+- Scheduled earthquakes regenerate exposed underground terrain while preserving reinforced cells and essential surface infrastructure. The next date derives from the world seed and is saved.
+- Bracing protects eligible areas within the upper quarter of the world. The journal tracks geological events and helps locate equipment recovered after a quake.
+- Chromium verified overdue events on offline load, reinforced terrain, salvage collection, and unchanged factory progress and Credits while away.
+
 ## 0.7.0 · Stage 7 playtest
 
 - The Survey Station sells four lamp upgrades and five scanners. Pulse the equipped scanner for approximate mineral and cavity signals. Mounted radar requires a compatible deep rig.
@@ -40,7 +46,7 @@
 
 ## Development progress
 
-The build is at the Stage 7 playtest checkpoint. Stage 8 covers geological events and reinforcement. Reading-based research and release checks follow in later stages.
+The build is at the Stage 8 playtest checkpoint. Stage 9 covers reading-based research. Release checks follow in Stage 10.
 
 ## Known limits
 

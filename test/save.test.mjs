@@ -23,9 +23,11 @@ function openStore(storage = memoryStorage(), scope = '/test/') {
 function stageTwoSnapshot(seed = 'IT-0248') {
   const world = new World(seed);
   world.set(4, 0, MAT.AIR);
+  const savedWorld = world.snapshot();
+  delete savedWorld.events;
   return {
     version: 2, gameVersion: '0.2.0', worldGenerationVersion: 1,
-    world: world.snapshot(), player: { x: 104.25, y: -35, facing: -1 },
+    world: savedWorld, player: { x: 104.25, y: -35, facing: -1 },
     inventory: { dirt: 8, copper: 4 }, stats: { mined: 12, copper: 4, deepest: 5 },
     settings: { controls: 'mobile', sound: false, volume: 0.4 }, rescueWait: 28,
   };
@@ -45,11 +47,12 @@ function snapshot(seed) {
   const world = new World(stageThree.world.seed, stageThree.world);
   world.set(6, -2, MAT.PLATFORM);
   return {
-    ...stageThree, version: SAVE_VERSION, gameVersion: GAME_VERSION, world: world.snapshot(),
+    ...stageThree, version: SAVE_VERSION, gameVersion: GAME_VERSION, world: { ...world.snapshot(), events: [] },
     kitGranted: true,
     factory: [{ id: 'crate', x: 7, y: -1, dir: 1, buffer: ['copper'], output: [], progress: 0, fuel: 0, drillDepth: 0, lane: 0 }],
     vehicles: [], mounted: null,
     gear: starterGear(),
+    recovery: {},
     inventory: { ...stageThree.inventory, platform: 3 },
     stats: { ...stageThree.stats, placed: 2, machines: 1 },
   };
@@ -84,7 +87,7 @@ test('legacy validation and migration retain the unmodified original save', asyn
   assert.equal(current.version, SAVE_VERSION);
   assert.equal(current.gameVersion, GAME_VERSION);
   assert.equal(current.settings.volume, 0.65);
-  assert.deepEqual(current.world, legacy.world);
+  assert.deepEqual(current.world, { ...legacy.world, events: [] });
   assert.deepEqual(current.stats, { ...legacy.stats, sold: 0, placed: 0, machines: 0 });
   assert.deepEqual(await store.backup('migration'), current);
   assert.deepEqual(JSON.parse(storage.getItem(LEGACY_KEY)), legacy);
@@ -109,10 +112,12 @@ test('stage two upgrade preserves the world and every existing recovery point', 
   const upgraded = await store.load();
   assert.deepEqual(upgraded, {
     ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION,
+    world: { ...active.world, events: [] },
     credits: 0, ownedPicks: ['tool'], equippedPick: 'tool',
     factory: [], kitGranted: false,
     vehicles: [], mounted: null,
     gear: starterGear(),
+    recovery: {},
     stats: { ...active.stats, sold: 0, placed: 0, machines: 0 },
   });
   assert.equal(new World(upgraded.world.seed, upgraded.world).get(4, 0), MAT.AIR);
@@ -158,8 +163,10 @@ test('stage three upgrade retains economy progress and existing migration backup
   const migrated = await store.load();
   assert.deepEqual(migrated, {
     ...active, version: SAVE_VERSION, gameVersion: GAME_VERSION,
+    world: { ...active.world, events: [] },
     factory: [], kitGranted: false, vehicles: [], mounted: null,
     gear: starterGear(),
+    recovery: {},
     stats: { ...active.stats, placed: 0, machines: 0 },
   });
   assert.deepEqual(await store.backup('migration'), migrated);
@@ -305,6 +312,60 @@ test('a mounted vehicle and its full cargo survive local and portable saves', as
   await store.save(state);
   assert.deepEqual(await store.load(), state);
   assert.deepEqual(await openStore().import((await store.export()).text), state);
+});
+
+test('pre-Stage-8 saves get an empty recovery locker and bootstrap the latest known quake', () => {
+  const old = snapshot();
+  old.gameVersion = '0.7.0';
+  delete old.world.events;
+  delete old.recovery;
+  assert.deepEqual(validateSave(old), { ...old, world: { ...old.world, events: [] }, recovery: {} });
+
+  old.world.generation = 4;
+  old.world.lastEarthquakeAt = Date.UTC(2026, 0, 3);
+  old.world.nextEarthquakeAt = Date.UTC(2026, 1, 4);
+  assert.deepEqual(validateSave(old).world.events, [
+    { type: 'earthquake', at: old.world.lastEarthquakeAt, generation: 4 },
+  ]);
+});
+
+test('quake history, the schedule, and recovered kits and materials survive transfers', async () => {
+  const store = openStore();
+  const state = snapshot();
+  state.world.events = [
+    { type: 'earthquake', at: Date.UTC(2026, 0, 3), generation: 3 },
+    { type: 'earthquake', at: Date.UTC(2026, 1, 4), generation: 4 },
+  ];
+  state.world.generation = 4;
+  state.world.lastEarthquakeAt = Date.UTC(2026, 1, 4);
+  state.world.nextEarthquakeAt = Date.UTC(2026, 2, 20);
+  state.recovery = { crate: 1, copper: 4, copper_ingot: 2 };
+  await store.save(state);
+  assert.deepEqual(await store.load(), state);
+  assert.deepEqual(await openStore().import((await store.export()).text), state);
+});
+
+test('invalid earthquake records and recovered items cannot replace a save', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const state = snapshot();
+  await store.save(state);
+  const stored = storage.getItem(store.localKey);
+  const first = { type: 'earthquake', at: Date.UTC(2026, 0, 3), generation: 1 };
+  const last = { type: 'earthquake', at: Date.UTC(2026, 1, 4), generation: 2 };
+  const world = { ...state.world, generation: 2, lastEarthquakeAt: last.at, nextEarthquakeAt: Date.UTC(2026, 2, 20) };
+  for (const events of [
+    null, {}, [], [last, first], [first, { ...last, at: first.at }], [first, { ...last, type: 'unknown' }],
+    [{ ...first, at: -1 }, last], [{ ...first, at: 1.5 }, last], [{ ...first, generation: 0 }, last],
+    [first, { ...last, generation: 1 }], [first, { ...last, generation: 3 }], [first],
+  ]) {
+    await assert.rejects(store.import({ ...state, world: { ...world, events } }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
+  for (const recovery of [null, [], { not_a_real_item: 1 }, { copper: -1 }, { crate: 1.25 }, { steel_pick: 1 }]) {
+    await assert.rejects(store.import({ ...state, recovery }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
 });
 
 test('invalid vehicle and cargo imports leave the current save unchanged', async () => {

@@ -5,6 +5,7 @@ export const WORLD_HALF_WIDTH = 4096;
 export const REINFORCEMENT_LIMIT = WORLD_DEPTH / 4;
 
 const DAY = 86_400_000;
+const MAX_CALENDAR_DATE = 8_640_000_000_000_000;
 const CACHED_CHUNKS = 96;
 const TILE_COUNT = CHUNK_SIZE * CHUNK_SIZE;
 
@@ -199,13 +200,18 @@ function loadChunkMap(saved, validValue) {
     if (!Array.isArray(chunk) || !Array.isArray(chunk[1])) continue;
     const [key, entries] = chunk;
     if (typeof key !== 'string' || !/^-?\d+,-?\d+$/.test(key)) continue;
+    const [cx, cy] = key.split(',').map(Number);
+    const left = cx * CHUNK_SIZE;
+    const top = cy * CHUNK_SIZE;
+    if (key !== `${cx},${cy}` || !Number.isSafeInteger(left) || !Number.isSafeInteger(top)) continue;
     const values = new Map();
     for (const entry of entries) {
       if (!Array.isArray(entry)) continue;
       const [index, value] = entry;
-      if (Number.isInteger(index) && index >= 0 && index < TILE_COUNT && validValue(value)) {
-        values.set(index, value);
-      }
+      if (!Number.isInteger(index) || index < 0 || index >= TILE_COUNT) continue;
+      const x = left + index % CHUNK_SIZE;
+      const y = top + Math.floor(index / CHUNK_SIZE);
+      if (validPosition(x, y) && validValue(value, x, y)) values.set(index, value);
     }
     if (values.size) map.set(key, values);
   }
@@ -236,6 +242,34 @@ function reinforcedTier(depth) {
   return 5;
 }
 
+export function isCalendarDate(value) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_CALENDAR_DATE;
+}
+
+function earthquakeEvent(at, generation) {
+  return Object.freeze({ type: 'earthquake', at, generation });
+}
+
+function loadEarthquakeHistory(state, generation) {
+  const events = [];
+  let latestAt = -1;
+  let latestGeneration = 0;
+  if (Array.isArray(state.events)) {
+    for (const event of state.events) {
+      if (event?.type !== 'earthquake' || !isCalendarDate(event.at) || event.at <= latestAt ||
+          !Number.isSafeInteger(event.generation) || event.generation <= latestGeneration ||
+          event.generation > generation) continue;
+      events.push(earthquakeEvent(event.at, event.generation));
+      latestAt = event.at;
+      latestGeneration = event.generation;
+    }
+  }
+  if (generation > latestGeneration && isCalendarDate(state.lastEarthquakeAt) && state.lastEarthquakeAt > latestAt) {
+    events.push(earthquakeEvent(state.lastEarthquakeAt, generation));
+  }
+  return events;
+}
+
 export class World {
   constructor(seed = 'terraforge', state = {}, now = Date.now()) {
     state ??= {};
@@ -243,12 +277,15 @@ export class World {
     this.numericSeed = seedNumber(this.seed);
     this.generation = Number.isSafeInteger(state.generation) ? Math.max(0, state.generation) : 0;
     this.geologySeed = hash(this.numericSeed, this.generation, 201);
-    this.lastEarthquakeAt = Number.isFinite(state.lastEarthquakeAt) ? state.lastEarthquakeAt : null;
-    this.nextEarthquakeAt = Number.isFinite(state.nextEarthquakeAt) && state.nextEarthquakeAt > 0
+    this.events = loadEarthquakeHistory(state, this.generation);
+    this.lastEarthquakeAt = this.events[this.events.length - 1]?.at ?? null;
+    const calendarStart = this.lastEarthquakeAt ?? (isCalendarDate(now) ? now : Date.now());
+    this.nextEarthquakeAt = isCalendarDate(state.nextEarthquakeAt) && state.nextEarthquakeAt > (this.lastEarthquakeAt ?? 0)
       ? state.nextEarthquakeAt
-      : now + this.earthquakeInterval();
+      : this.scheduleEarthquakeAfter(calendarStart);
     this.edits = loadChunkMap(state.edits, editableMaterial);
-    this.reinforced = loadChunkMap(state.reinforced, value => Number.isInteger(value) && value >= 1 && value <= 5);
+    this.reinforced = loadChunkMap(state.reinforced, (tier, x, y) =>
+      Number.isInteger(tier) && tier <= 5 && this.reinforcementTier(x, y) <= tier);
     this.chunks = new Map();
   }
 
@@ -363,11 +400,18 @@ export class World {
     return (30 + hash(this.numericSeed, this.generation, 173) % 31) * DAY;
   }
 
+  scheduleEarthquakeAfter(at) {
+    const date = at + this.earthquakeInterval();
+    return isCalendarDate(date) ? date : null;
+  }
+
   quake(now = Date.now()) {
-    this.generation++;
+    const generation = this.generation + 1;
+    if (!isCalendarDate(now) || now <= (this.lastEarthquakeAt ?? -1) || !Number.isSafeInteger(generation)) return null;
+    this.generation = generation;
     this.lastEarthquakeAt = now;
-    this.nextEarthquakeAt = now + this.earthquakeInterval();
-    this.geologySeed = hash(this.numericSeed, this.generation, 201);
+    this.nextEarthquakeAt = this.scheduleEarthquakeAfter(now);
+    this.geologySeed = hash(this.numericSeed, generation, 201);
     this.chunks.clear();
     this.lastChunkKey = undefined;
     this.lastChunk = undefined;
@@ -382,13 +426,20 @@ export class World {
       }
       if (!entries.size) this.edits.delete(key);
     }
+
+    const event = earthquakeEvent(now, generation);
+    this.events.push(event);
+    return event;
   }
 
-  tickCalendar(now = Date.now()) {
+  tickCalendar(now = Date.now(), onEvent) {
+    if (!isCalendarDate(now)) return false;
     let changed = false;
-    while (Number.isFinite(now) && now >= this.nextEarthquakeAt) {
-      this.quake(this.nextEarthquakeAt);
+    while (isCalendarDate(this.nextEarthquakeAt) && now >= this.nextEarthquakeAt) {
+      const event = this.quake(this.nextEarthquakeAt);
+      if (event === null) break;
       changed = true;
+      onEvent?.(event);
     }
     return changed;
   }
@@ -399,6 +450,7 @@ export class World {
       generation: this.generation,
       nextEarthquakeAt: this.nextEarthquakeAt,
       lastEarthquakeAt: this.lastEarthquakeAt,
+      events: this.events.map(event => ({ ...event })),
       edits: snapshotMap(this.edits),
       reinforced: snapshotMap(this.reinforced),
     };

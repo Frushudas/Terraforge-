@@ -195,3 +195,50 @@ test('conveyors hold one packet at a time and unblock without dropping packets',
   assert.equal(bag.copper, 3);
   assert.equal(bag.crate, 1);
 });
+
+test('earthquake recovery returns buried machinery and its contents exactly once', () => {
+  const world = new World('TF-0248', {}, 1_800_000_000_000);
+  for (const x of [3, 4, 5]) world.set(x, 5, MAT.AIR);
+  assert.equal(world.reinforce(3, 5), true);
+  const factory = new Factory([
+    { id: 'furnace', x: 4, y: 5, dir: 1, buffer: ['crushed_copper'], output: ['copper_ingot'] },
+    { id: 'generator', x: 5, y: 5, dir: 1, buffer: ['coal'], fuel: 80 },
+    { id: 'crate', x: 3, y: 5, dir: 1, buffer: ['silver'] },
+    { id: 'crate', x: 7, y: -1, dir: -1, buffer: ['copper', 'coal'] },
+  ]);
+  const before = factory.snapshot();
+  const recovery = { copper_ingot: 2 };
+  assert.equal(world.tickCalendar(world.nextEarthquakeAt), true);
+  assert.equal(factory.onQuake(world, recovery), 2);
+  assert.deepEqual(recovery, { furnace: 1, crushed_copper: 1, copper_ingot: 3, generator: 1, coal: 1 });
+  assert.deepEqual(factory.snapshot(), before.slice(2));
+  assert.equal(factory.at(4, 5), undefined);
+  assert.equal(factory.at(5, 5), undefined);
+  assert.equal(world.isSolid(4, 5), true);
+  assert.equal(world.isSolid(5, 5), true);
+  assert.equal(world.get(3, 5), MAT.AIR);
+  assert.equal(world.get(7, -1), MAT.AIR);
+
+  const after = { ...recovery };
+  assert.equal(factory.onQuake(world, recovery), 0);
+  assert.deepEqual(recovery, after);
+});
+
+test('earthquake recovery with an overflowing stack leaves the entire recovery pending', () => {
+  const world = new World('TF-0248', {}, 1_800_000_000_000);
+  const factory = new Factory([
+    { id: 'crate', x: 4, y: 5, dir: 1, buffer: ['coal'] },
+    { id: 'furnace', x: 5, y: 5, dir: 1, output: ['copper_ingot'] },
+  ]);
+  world.quake(world.nextEarthquakeAt);
+  const before = factory.snapshot();
+  const overflowing = { copper_ingot: Number.MAX_SAFE_INTEGER };
+  assert.equal(factory.onQuake(world, overflowing), 0);
+  assert.deepEqual(overflowing, { copper_ingot: Number.MAX_SAFE_INTEGER });
+  assert.deepEqual(factory.snapshot(), before);
+
+  const recovery = {};
+  assert.equal(factory.onQuake(world, recovery), 2);
+  assert.deepEqual(recovery, { crate: 1, coal: 1, furnace: 1, copper_ingot: 1 });
+  assert.equal(factory.objects.length, 0);
+});

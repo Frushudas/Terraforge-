@@ -9,6 +9,7 @@ import { UI } from './ui.js';
 const STEP = 1 / 120;
 const AUTOSAVE_INTERVAL = 6_000;
 const INACTIVITY_LIMIT = 120_000;
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const MOVEMENT_KEYS = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight',
   'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight']);
 const CHANGE_CONTROL = [ ['auto', 'Automatic'], ['pc', 'Keyboard & mouse'], ['mobile', 'Touch'] ];
@@ -32,6 +33,7 @@ let lastSnapshot = '';
 let lastFrame = 0;
 let lastHUD = 0;
 let lastSave = 0;
+let lastCalendarCheck = 0;
 let jumpHeld = false;
 let jumpQueued = false;
 let accumulator = 0;
@@ -55,6 +57,7 @@ function clearInput() {
 function useGame(next) {
   game = next;
   game.onNotice = message => ui.notice(message);
+  if (game.eventNotice) ui.notice(game.eventNotice);
   targetPointer.known = false;
   clearInput();
   dirtyFrame = true;
@@ -234,6 +237,25 @@ function machineSpec(machine) {
 function panelSpec(kind) {
   if (kind === 'shop') return shopSpec(game.nearbyShop);
   if (kind === 'machine' && interactingMachine) return machineSpec(interactingMachine);
+  if (kind === 'geology') {
+    const history = game.world.events.slice(-10).reverse();
+    return {
+      title: 'Geology', subtitle: 'Earthquake journal',
+      body: [`Next event · ${dateFormat.format(game.world.nextEarthquakeAt)}`,
+        'Unreinforced rock regenerates every 30–60 days. Bracing works in the upper 25% of the world.'],
+      items: history.map(event => ({ name: `Earthquake ${event.generation}`, meta: dateFormat.format(event.at) })),
+      actions: [button('Recovery', 'recovery'), done('Back to world')],
+    };
+  }
+  if (kind === 'recovery') {
+    const items = Object.entries(game.recovery).map(([id, quantity]) => {
+      const item = BUILD[id] ?? resourceInfo(id);
+      return { name: item.name, meta: `×${quantity}`, icon: item.kind ?? 'ore', color: item.color };
+    });
+    return { title: 'Recovery', subtitle: 'Earthquake salvage',
+      body: items.length ? 'Recovered machinery and its contents are ready to collect.' : 'No items to recover.',
+      items, actions: [button('Recover all', 'collect-recovery', { disabled: !items.length }), done('Back to world')] };
+  }
   if (kind === 'rig' && interactingRig) {
     const rig = interactingRig;
     const model = VEHICLES[rig.id];
@@ -307,7 +329,8 @@ function panelSpec(kind) {
         : 'Call for extraction when you are stuck underground.',
         actions: [button('Return to surface', 'rescue', { disabled: game.depth < 2 || game.rescueWait > 0 })] },
     ],
-    actions: [button('New World', 'new-world'), button('Settings', 'settings'), done()],
+    actions: [button('Geology', 'geology'), button('Recovery', 'recovery'),
+      button('New World', 'new-world'), button('Settings', 'settings'), done()],
   };
 }
 
@@ -471,7 +494,7 @@ async function replaceWorld(operation) {
     saveState = 'Saved on this device';
     loadFailure = '';
     closePanel();
-    ui.notice('World loaded.');
+    ui.notice(game.eventNotice || 'World loaded.');
   } catch (error) {
     explainFailure(error);
   } finally {
@@ -486,7 +509,12 @@ async function action({ detail: { action: command, value } }) {
   if (command === 'close') closePanel();
   if (command === 'pause') panel === 'pause' ? closePanel() : openPanel('pause');
   if (command === 'pause-menu') openPanel('pause');
-  if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery'].includes(command)) openPanel(command);
+  if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery', 'geology', 'recovery'].includes(command)) openPanel(command);
+  if (command === 'collect-recovery' && panel === 'recovery' && game.collectRecovery()) {
+    ui.dialog(panelSpec(panel));
+    renderHUD();
+    void saveField(true);
+  }
   if (command === 'interact') interact();
   if (command === 'scan') scan();
   if (command === 'board' && panel === 'rig' && game.board(interactingRig)) {
@@ -766,6 +794,15 @@ document.addEventListener('visibilitychange', () => {
 function frame(now) {
   const delta = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
   lastFrame = now;
+  if (!loadFailure && now - lastCalendarCheck >= 2000) {
+    lastCalendarCheck = now;
+    if (game.checkCalendar()) {
+      if (panel === 'machine' && game.factory.at(interactingMachine.x, interactingMachine.y) !== interactingMachine) closePanel();
+      else if (panel === 'geology' || panel === 'recovery') ui.dialog(panelSpec(panel));
+      dirtyFrame = true;
+      void saveField(true);
+    }
+  }
   if (!panel && active && game.factory.objects.length && now - lastActivity >= INACTIVITY_LIMIT) {
     idlePaused = true;
     openPanel('pause');
