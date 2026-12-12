@@ -36,6 +36,8 @@ Factory progress resumes from saved machine state during active play. The elapse
 
 The game stores saves in IndexedDB and falls back to local storage when IndexedDB is unavailable. A commit can hold the active world and separate recovery copies for the previous write, a replaced world, and the original pre-migration save. Choose **Pause → Restore Backup** to select a recovery point. Use a portable export before clearing browser site data.
 
+Browser saves belong to the site origin and the game's directory within it. Updates at the same Pages address reuse that save. To carry progress from a preview to the release address or to another device, export the world and import it at the destination.
+
 ## Migrations
 
 The loader supports schema 1, 2, and 3 saves. It validates the saved fields, keeps the original as a migration backup, and applies defaults for newer fields. Saves from before Stage 3 begin with zero Credits, zero samples sold, and the Field Pick owned and equipped. Saves from before Stage 4 begin with no placed machines or construction totals and receive the one-time kit. Saves written before Stage 6 begin with an empty rig list and the player on foot. Saves without Stage 7 equipment start with the original lamp and a full drill battery. If validation fails, the loader preserves the old data and opens the recovery menu. A save from an unsupported newer schema remains available for a compatible build.

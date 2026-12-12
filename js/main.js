@@ -48,6 +48,8 @@ let interactingMachine = null;
 let interactingRig = null;
 let lastActivity = performance.now();
 let idlePaused = false;
+let releaseWaiting = false;
+const UPDATE_NOTICE = 'Update ready. Save, close Terraforge, then reopen it.';
 
 function clearInput() {
   keys.clear();
@@ -405,7 +407,7 @@ function panelSpec(kind) {
   }
   return {
     title: 'Paused', subtitle: game.location,
-    body: idlePaused ? 'Paused after two minutes without input.' : undefined,
+    body: [idlePaused ? 'Paused after two minutes without input.' : '', releaseWaiting ? UPDATE_NOTICE : ''],
     items: [
       { name: 'World save', description: saveState,
         actions: [button('Save', 'save'), button('Export Save', 'export'), button('Import Save', 'import'), button('Restore Backup', 'backup')] },
@@ -974,9 +976,23 @@ async function boot() {
 
 void boot();
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register(new URL('../sw.js', import.meta.url)).catch(() => {
+  window.addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url));
+      const announceUpdate = () => {
+        if (!navigator.serviceWorker.controller || releaseWaiting) return;
+        releaseWaiting = true;
+        if (panel === 'pause') ui.dialog(panelSpec(panel));
+        else ui.notice(UPDATE_NOTICE);
+      };
+      if (registration.waiting) announceUpdate();
+      const watch = worker => worker?.addEventListener('statechange', () => {
+        if (worker.state === 'installed') announceUpdate();
+      });
+      watch(registration.installing);
+      registration.addEventListener('updatefound', () => watch(registration.installing));
+    } catch {
       // A regular online session can still run when offline caching is unavailable.
-    });
+    }
   });
 }

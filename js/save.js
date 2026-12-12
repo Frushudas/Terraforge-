@@ -5,7 +5,7 @@ import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isCalendarDate } from './world.js';
 
 export const SAVE_VERSION = 4;
-export const GAME_VERSION = '0.9.0';
+export const GAME_VERSION = '1.0.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
@@ -338,6 +338,12 @@ function findBackup(keys, records) {
   return keys.map(key => records[key]).find(value => value !== undefined);
 }
 
+function progressFingerprint(snapshot) {
+  // Loading a world clears empty inventory stacks. A release-only write should also keep the previous recovery point.
+  const inventory = Object.fromEntries(Object.entries(snapshot.inventory).filter(([, amount]) => amount > 0));
+  return JSON.stringify({ ...snapshot, gameVersion: null, inventory });
+}
+
 function parse(text) {
   try {
     return JSON.parse(text);
@@ -537,7 +543,8 @@ export class SaveStore {
     return this.serial(() => this.run(['active', ...MIGRATION_RECORDS], records => {
       const write = { active: value };
       if (records.active !== undefined) {
-        write.rolling = validateSave(records.active);
+        const previous = validateSave(records.active);
+        if (progressFingerprint(previous) !== progressFingerprint(value)) write.rolling = previous;
         Object.assign(write, migrationBackup(records.active, records));
       }
       return { value, write };

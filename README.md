@@ -2,6 +2,8 @@
 
 Terraforge is a single-player browser game about exploring a continuous underground, mining minerals, and building a worksite that processes what you dig. [Development changelog](./CHANGELOG.md)
 
+[Play Terraforge on GitHub Pages](https://frushudas.github.io/Terraforge-/)
+
 ## Play locally
 
 Switch to the branch you want to test, then run `npm start` from the project directory and open [localhost:3000](http://localhost:3000/). The server uses Python 3 and serves the files in the current checkout. Run the simulation tests with `npm test` using Node.js.
@@ -19,6 +21,7 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Place selected construction | Right-click |
 | Rotate construction or toggle removal | R or X |
 | Pulse the equipped mineral scanner | Q |
+| Select a hotbar slot | 1–8 |
 | Inventory | Tab |
 | Pause or close a panel | Esc |
 
@@ -30,11 +33,11 @@ Hold Mine on a reachable tile until it breaks. The ladder at Rustwater reaches c
 
 **Rustwater Supply** sells the iron pick for 40 Credits. **Highland Forge** also stocks the steel pick for 165 Credits. Upgraded picks work harder formations and speed up excavation.
 
-## Stage 4 construction
+## Build a worksite
 
 Each world receives a starter kit of blocks, platforms, ladders, lamps, and a storage crate once. Enter Build mode and select a piece from your pack. Aim at a reachable tile and check the placement preview before placing it. Use removal mode to reclaim placed pieces for your next build. The same controls work above ground and in excavated rooms. **Frame & Rail** at Rustwater sells more supplies.
 
-## Stage 5 processing
+## Process minerals
 
 Buy machinery from **Foundry Supply** in Rustwater. Place the core tap over a vein and line up each machine against the next, facing in the direction of travel.
 
@@ -44,17 +47,17 @@ Put a coal generator within eight tiles of the powered machines. Approach it and
 
 Production advances during active play. It pauses while the game is paused, hidden, or unfocused, and after two minutes without input. Reopening the game resumes saved factory progress.
 
-## Stage 6 mining rigs
+## Drive a mining rig
 
 Visit **Rig Works** in Rustwater to buy a mining rig. The dealer has six models with different cutter strengths, sizes, and cargo capacities. Approach a parked rig, use **Interact**, and select **Enter rig**. Steer while holding Mine to cut through terrain, or hold Down with Mine to excavate a shaft. Use **Interact** to exit when there is room to step out. Choose **Unload cargo** in Inventory or the rig menu to move mined material into your pack.
 
-## Stage 7 deep exploration
+## Explore deeper
 
 Buy brighter lamps and geological scanners at the **Survey Station** in western Rustwater. Use Q or tap **Scan** to pulse the equipped scanner. The markers give approximate locations and fade after the pulse. Each scanner needs time to recharge during play. Mounted radar requires a compatible deep rig.
 
 **Highland Forge** sells advanced picks and powered drills for harder rock. Powered drills draw from a battery that recharges during play, and the heavy cutters can widen an excavation.
 
-## Stage 8 earthquakes and reinforcement
+## Prepare for earthquakes
 
 The world schedules earthquakes at deterministic intervals of 30–60 real days. Open **Pause → Geology** to see the next date and recent events. When you reopen a world after its due date, missed geological events apply before play resumes. Factory production advances only during active play.
 
@@ -62,7 +65,7 @@ Buy bracing from **Frame & Rail** and reinforce important rooms in Build mode. T
 
 After a quake, open **Pause → Recovery** and choose **Recover all** to return recovered equipment and materials to your pack.
 
-## Stage 9 research
+## Research equipment
 
 Reading sessions can cover any book and take place outside Terraforge. Paste the reward code from a session into **Pause → Redeem Code** to receive Research Points. Open **Pause → Research** to spend points on technologies and **Upgrade Catalogue** to check requirements and find the shops that stock the gear. Buy unlocked equipment with Credits at its shop. [Reading code generation](./READING_CODES.md)
 
@@ -70,12 +73,12 @@ The source registries list available equipment, construction kits, and research 
 
 ## Save and move a world
 
-Terraforge saves locally during play. Pause and choose **Export Save** to download `terraforge-save.json`. On another device or hosting address, pause and choose **Import Save** to load that file. **Restore Backup** is available in the pause menu for local recovery. [Save format and migrations](./SAVE_FORMAT.md)
+Terraforge saves locally during play. Choose **Pause → Save** to commit your latest progress before leaving. Choose **Export Save** to download `terraforge-save.json`. On another device or hosting address, pause and choose **Import Save** to load that file. Use **Restore Backup** for local recovery. [Save format and migrations](./SAVE_FORMAT.md)
 
 ## Host on GitHub Pages
 
 Publish the repository root as the Pages source. All game URLs are relative, so the same files work at a site root or under a repository path. Publish later releases to the same Pages source to retain the website address and browser save location.
 
-On iPad, open the HTTPS Pages site in Safari and use **Share → Add to Home Screen**. Visit once online so the service worker can cache the app. Further visits can run without a network connection. Browser storage holds the save on that device.
+On iPad, open the HTTPS Pages site in Safari and use **Share → Add to Home Screen**. Visit once online so the service worker can cache the app. Further visits can run without a network connection. Browser storage holds the save on that device. Physical iPad and Safari Home Screen verification is pending.
 
-When releasing changes to cached files, update `VERSION` and the asset list in `sw.js` as needed. After visiting the updated site online, close all open Terraforge tabs or Home Screen windows and reopen the same address to activate the new app shell. The browser upgrades older saves when they load. [Save format and migrations](./SAVE_FORMAT.md)
+When releasing changes to cached files, update the version and maintain the asset list in `sw.js`. After visiting the updated site online, close all open Terraforge tabs or Home Screen windows and reopen the same address to activate the new app shell. The browser upgrades older saves when they load. [Save format and migrations](./SAVE_FORMAT.md)

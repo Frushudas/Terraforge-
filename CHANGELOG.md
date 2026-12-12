@@ -1,5 +1,10 @@
 # Terraforge changelog
 
+## 1.0.0 · Stage 10 release
+
+- Packages all ten development stages for deployment at a stable GitHub Pages address with a versioned offline app shell.
+- The updated shell waits for the current game's tabs to close. Older saves migrate in place and keep a recovery copy.
+
 ## 0.9.0 · Stage 9 playtest
 
 - Reading reward codes award Research Points offline. Saves carry redemption history across updates and transfers.
@@ -52,7 +57,7 @@
 
 ## Development progress
 
-The build is at the Stage 9 playtest checkpoint. Stage 10 covers release checks and deployment.
+The 1.0.0 build covers all ten development stages.
 
 ## Known limits
 

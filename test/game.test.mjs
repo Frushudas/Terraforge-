@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../js/game.js';
+import { clearLine } from '../js/player.js';
 import { TECHNOLOGIES, makeReadingCode, requiredTechnology } from '../js/research.js';
 import { MAT, TILE, World } from '../js/world.js';
 
@@ -63,6 +64,21 @@ test('hardness and reach gates preserve blocks and sample counts', () => {
   advance(game, 260, { ...idle, mine: true });
   assert.notEqual(game.world.get(10, 0), MAT.AIR);
   assert.equal(game.sampleCount, 0);
+});
+
+test('mining rays account for thin corner intersections between tiles', () => {
+  const corner = { isSolid: (x, y) => x === 1 && y === 0 };
+  assert.equal(clearLine(corner, 20, 18.8, 2, 2), false);
+  assert.equal(clearLine(corner, 25, 30, 2, 2), true);
+});
+
+test('a full imported stack leaves the next resource in the terrain', () => {
+  const game = new Game({ inventory: { dirt: Number.MAX_SAFE_INTEGER } });
+  game.world.set(4, 0, MAT.DIRT);
+  game.setTarget(4.5 * TILE, 0.5 * TILE);
+  advance(game, 180, { ...idle, mine: true });
+  assert.equal(game.world.get(4, 0), MAT.DIRT);
+  assert.equal(game.inventory.dirt, Number.MAX_SAFE_INTEGER);
 });
 
 test('excavation, player position and sample stacks survive reload', () => {

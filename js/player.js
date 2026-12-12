@@ -121,14 +121,32 @@ export function stepPlayer(world, player, input, dt) {
 }
 
 export function clearLine(world, originX, originY, tx, ty, goalMustBeOpen = false) {
-  const targetX = (tx + 0.5) * TILE;
-  const targetY = (ty + 0.5) * TILE;
-  const steps = Math.max(1, Math.ceil(Math.hypot(targetX - originX, targetY - originY) / (TILE / 5)));
-  for (let step = 1; step <= steps; step++) {
-    const x = tileAt(originX + (targetX - originX) * step / steps);
-    const y = tileAt(originY + (targetY - originY) * step / steps);
-    if (x === tx && y === ty) return !goalMustBeOpen || !world.isSolid(x, y);
+  const dx = (tx + 0.5) * TILE - originX;
+  const dy = (ty + 0.5) * TILE - originY;
+  const stepX = Math.sign(dx);
+  const stepY = Math.sign(dy);
+  const deltaX = TILE / Math.abs(dx);
+  const deltaY = TILE / Math.abs(dy);
+  let x = tileAt(originX);
+  let y = tileAt(originY);
+  let crossingX = dx ? ((x + Number(stepX > 0)) * TILE - originX) / dx : Infinity;
+  let crossingY = dy ? ((y + Number(stepY > 0)) * TILE - originY) / dy : Infinity;
+  while (x !== tx || y !== ty) {
+    if (crossingX < crossingY) {
+      x += stepX;
+      crossingX += deltaX;
+    } else if (crossingY < crossingX) {
+      y += stepY;
+      crossingY += deltaY;
+    } else {
+      if (world.isSolid(x + stepX, y) && world.isSolid(x, y + stepY)) return false;
+      x += stepX;
+      y += stepY;
+      crossingX += deltaX;
+      crossingY += deltaY;
+    }
+    if (x === tx && y === ty) break;
     if (world.isSolid(x, y)) return false;
   }
-  return true;
+  return !goalMustBeOpen || !world.isSolid(tx, ty);
 }

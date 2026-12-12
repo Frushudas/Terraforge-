@@ -297,6 +297,7 @@ export class UI {
       if (item.count !== undefined) slot.append(element('span', 'hotbar-count', item.count));
       slots.push(slot);
     });
+    this.elements.hotbar.dataset.compact = slots.length > 6;
     this.elements.hotbar.replaceChildren(...slots);
   }
 
@@ -349,6 +350,7 @@ export class UI {
     } else if (!samePanel || !this.container.contains(document.activeElement)) {
       this.container.focus({ preventScroll: true });
     }
+    this.shell.setAttribute('aria-hidden', 'true');
   }
 
   dialogForm(fields, previousFields) {
@@ -418,6 +420,7 @@ export class UI {
     if (!this.isOpen) return;
     this.layer.hidden = true;
     this.shell.inert = false;
+    this.shell.removeAttribute('aria-hidden');
     this.previousFocus?.focus?.({ preventScroll: true });
     this.previousFocus = null;
   }
@@ -425,14 +428,11 @@ export class UI {
   keepFocus(event) {
     if (event.key !== 'Tab') return;
     const focusable = [...this.container.querySelectorAll('button:not(:disabled), input:not(:disabled):not([type=hidden])')];
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === this.container)) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
+    if (!focusable.length) return;
+    event.preventDefault();
+    const current = focusable.indexOf(document.activeElement);
+    const start = current < 0 ? (event.shiftKey ? 0 : -1) : current;
+    const direction = event.shiftKey ? -1 : 1;
+    focusable[(start + direction + focusable.length) % focusable.length].focus();
   }
 }

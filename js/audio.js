@@ -86,6 +86,11 @@ export class FieldAudio {
     this.noiseBurst(160, 0.22, 0.11);
   }
 
+  machine() {
+    this.noiseBurst(290, 0.13, 0.027);
+    this.tone(88, 65, 0.14, 0.019, 'triangle');
+  }
+
   confirm() {
     this.tone(435, 540, 0.12, 0.04);
     this.tone(585, 705, 0.18, 0.037, 'sine', 0.075);

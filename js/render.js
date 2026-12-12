@@ -513,9 +513,44 @@ function drawDirection(ctx, x, y, dir, color) {
   ctx.restore();
 }
 
+function drawFreight(ctx, x, y, info) {
+  rect(ctx, x, y + 1, 6, 5, '#263134');
+  rect(ctx, x + 1, y, 4, 4, info?.accent ?? info?.color ?? '#dbb77b');
+  rect(ctx, x + 2, y, 2, 1, '#eee5bd');
+}
+
+function drawCargoLift(ctx, machine, build, x, y, dir, position, item) {
+  const height = build.h * TILE;
+  rect(ctx, x + 3, y, 18, height, '#313c41');
+  rect(ctx, x + 3, y, 2, height, build.color);
+  rect(ctx, x + 19, y, 2, height, build.color);
+  rect(ctx, x + 11, y + 1, 2, height - 2, '#728288');
+  for (let ry = 5; ry < height - 3; ry += 7) {
+    rect(ctx, x + 5, y + ry, 14, 1, '#52616b');
+    rect(ctx, x + 3, y + ry, 1, 1, '#cad1ce');
+    rect(ctx, x + 20, y + ry, 1, 1, '#cad1ce');
+  }
+  const cage = y + 3 + Math.round((height - 15) * (1 - position));
+  rect(ctx, x + 5, cage, 14, 11, '#313a3e');
+  rect(ctx, x + 5, cage, 14, 2, '#aeb8bf');
+  rect(ctx, x + 5, cage + 8, 14, 3, build.color);
+  rect(ctx, x + 6, cage + 1, 1, 9, '#95a6ad');
+  rect(ctx, x + 17, cage + 1, 1, 9, '#95a6ad');
+  if (item) drawFreight(ctx, x + 9, cage + 3, resourceInfo(item));
+  rect(ctx, x + 8, y + 1, 2, 2, machine.active ? '#badfa7' : '#84786b');
+  drawDirection(ctx, x + 22, y + height / 2, dir, '#ddd1a9');
+}
+
 function drawConveyor(ctx, machine, build, x, y, clock) {
   const vertical = Boolean(build.vertical);
   const dir = (machine.dir < 0 ? -1 : 1) * (vertical ? 2 : 1);
+  const item = machine.output?.[0] ?? machine.buffer?.[0];
+  const progress = machine.output?.length ? 1 : clamp(machine.progress ?? 0, 0, 1);
+  const travel = dir > 0 ? progress : 1 - progress;
+  if (vertical && build.h > 1) {
+    drawCargoLift(ctx, machine, build, x, y, dir, travel, item);
+    return;
+  }
   const motion = machine.active ? clock * (10 + 3 / build.rate) : 0;
   if (vertical) {
     rect(ctx, x + 5, y, 14, TILE, '#263134');
@@ -530,7 +565,8 @@ function drawConveyor(ctx, machine, build, x, y, clock) {
     for (let lane = 0; lane < build.h; lane++) {
       const track = y + lane * TILE + 16;
       rect(ctx, x, track - 1, TILE, 9, '#242c30');
-      rect(ctx, x, track, TILE, 2, build.color);
+      const rail = build.sort ? (lane ? '#90a9bd' : '#c6996c') : build.color;
+      rect(ctx, x, track, TILE, 2, rail);
       rect(ctx, x, track + 6, TILE, 1, '#647479');
       for (let i = 0; i < TILE; i += 4) {
         const offset = (i + Math.floor(motion) * Math.sign(dir)) & 3;
@@ -538,18 +574,19 @@ function drawConveyor(ctx, machine, build, x, y, clock) {
       }
       drawDirection(ctx, x + 12, track + 3, dir, '#ddd1a9');
     }
+    if (build.sort) {
+      rect(ctx, x + 3, y + TILE, TILE - 6, 14, '#384744');
+      rect(ctx, x + 4, y + TILE + 2, TILE - 8, 1, '#a7bba4');
+      rect(ctx, x + 7, y + TILE + 6, 3, 4, '#c6996c');
+      rect(ctx, x + 14, y + TILE + 6, 3, 4, '#90a9bd');
+    }
   }
-  const item = machine.output?.[0] ?? machine.buffer?.[0];
   if (!item) return;
-  const progress = machine.output.length ? 1 : clamp(machine.progress, 0, 1);
-  const travel = dir > 0 ? progress : 1 - progress;
-  const lane = build.split ? (machine.lane ?? 0) : 0;
+  const info = resourceInfo(item);
+  const lane = build.sort ? Number(Boolean(info?.stage)) : build.split ? (machine.lane ?? 0) : 0;
   const px = vertical ? x + 9 : x + Math.round(2 + 15 * travel);
   const py = vertical ? y + Math.round(2 + 15 * (1 - travel)) : y + 10 + lane * TILE;
-  const info = resourceInfo(item);
-  rect(ctx, px, py + 1, 6, 5, '#263134');
-  rect(ctx, px + 1, py, 4, 4, info?.accent ?? info?.color ?? '#dbb77b');
-  rect(ctx, px + 2, py, 2, 1, '#eee5bd');
+  drawFreight(ctx, px, py, info);
 }
 
 function drawFactoryObject(ctx, machine, build, clock, lights = null) {
@@ -607,6 +644,29 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null) {
     for (let i = 0; i < 5; i++) rect(ctx, cx - 6 + i * 3, cy - 1, 1, 8, '#748484');
     rect(ctx, cx - 4, cy + 1, 8, 4, working ? '#bcb889' : '#687470');
     rect(ctx, x + w - 7, y + 1, 3, 6, '#4d5c5b');
+  } else if (build.kind === 'battery') {
+    const fillWidth = Math.round(12 * clamp((machine.fuel ?? 0) / build.chargeCapacity, 0, 1));
+    rect(ctx, cx - 8, cy - 3, 16, 9, '#414d49');
+    rect(ctx, cx - 6, cy - 1, 12, 4, '#637064');
+    rect(ctx, cx - 6, cy - 1, fillWidth, 4, '#b8d195');
+    rect(ctx, cx - 5, y + 1, 3, 4, '#8a725c');
+    rect(ctx, cx + 2, y + 1, 3, 4, '#536063');
+    if (working) {
+      const supply = machine.status === 'Supplying backup power';
+      const bright = supply || Math.floor(clock * 5) % 2 === 0;
+      rect(ctx, cx - 1, cy + 5, 2, 2, bright ? (supply ? '#eec283' : '#bedaa1') : '#76775d');
+    }
+  } else if (build.kind === 'refinery') {
+    const gaugeWidth = Math.round(20 * clamp(machine.progress ?? 0, 0, 1));
+    rect(ctx, cx - 16, cy - 3, 32, 11, '#455760');
+    rect(ctx, cx - 12, cy - 5, 24, 13, '#748c99');
+    rect(ctx, cx - 10, cy - 3, 20, 2, '#afc1be');
+    rect(ctx, cx - 10, cy + 1, 20, 4, '#44565e');
+    rect(ctx, cx - 10, cy + 1, gaugeWidth, 4, working ? '#b4d7cc' : '#7b9b99');
+    for (const end of [-14, 12]) {
+      rect(ctx, cx + end, cy - 4, 3, 11, '#b2bdbe');
+      rect(ctx, cx + end, cy - 8, 3, 3, '#4c626b');
+    }
   }
 }
 
@@ -902,6 +962,25 @@ function setCanvasSize(canvas, width, height, ratio) {
   if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
 }
 
+function factoryObjectsNear(factory, bounds) {
+  if (!factory) return [];
+  const left = Math.floor(bounds.left / TILE);
+  const right = Math.floor(bounds.right / TILE);
+  const top = Math.floor(bounds.top / TILE);
+  const bottom = Math.floor(bounds.bottom / TILE);
+  const cellsInView = (right - left + 1) * (bottom - top + 1);
+  if (factory.objects.length <= cellsInView * 3) return factory.objects;
+
+  const nearby = new Set();
+  for (let ty = top; ty <= bottom; ty++) {
+    for (let tx = left; tx <= right; tx++) {
+      const object = factory.at(tx, ty);
+      if (object) nearby.add(object);
+    }
+  }
+  return nearby;
+}
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -1092,7 +1171,7 @@ export class Renderer {
       if (bounds.left < 188 && bounds.right > 26) drawSurfaceSign(ctx, game.world, clock);
     }
     this.terrain(game.world, bounds, lights);
-    for (const object of game.factory?.objects ?? []) {
+    for (const object of factoryObjectsNear(game.factory, bounds)) {
       const build = BUILD[object.id];
       if (!build || object.x * TILE > bounds.right || (object.x + build.w) * TILE < bounds.left
         || object.y * TILE > bounds.bottom || (object.y + build.h) * TILE < bounds.top) continue;

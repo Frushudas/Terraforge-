@@ -227,7 +227,7 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
 .game-shell[data-controls='mobile'] .build-hud .build-action, .game-shell[data-controls='mobile'] .dock-actions .build-toggle { min-width: 44px; height: 44px; }
 .game-shell[data-controls='mobile'] .build-toggle kbd { display: none; }
 .game-shell[data-controls='mobile'][data-building='true'] .context-hint { bottom: 183px; }
-.touch-directions { display: grid; grid-template-columns: repeat(3, clamp(46px, 5.3vw, 61px)); grid-template-rows: repeat(2, clamp(43px, 4.9vw, 54px)); gap: 4px; }
+.touch-directions { display: grid; grid-template-columns: repeat(3, clamp(46px, 5.3vw, 61px)); grid-template-rows: repeat(2, clamp(44px, 4.9vw, 54px)); gap: 4px; }
 .touch-directions button, .touch-actions button {
   display: flex; align-items: center; justify-content: center; color: #f2f1e0; padding: 2px;
   background: #152123c7; border: 1px solid #9aafa0ab; border-radius: 5px; box-shadow: 0 3px 7px #080d0d44;
@@ -365,14 +365,14 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   .game-shell[data-controls='mobile'] .field-tools { bottom: 71px; right: calc(15px + clamp(55px, 7.5vw, 65px)); }
   .game-shell[data-controls='mobile'][data-building='true'] .field-tools { bottom: 165px; }
   .game-shell[data-controls='mobile'] .build-hud { bottom: 107px; left: 9px; }
-  .touch-directions { grid-template-rows: repeat(2, 43px); }
+  .touch-directions { grid-template-rows: repeat(2, 44px); }
   .touch-actions button { height: 47px; }
   .touch-actions .touch-mine { height: 56px; }
   .location-tag { top: 11px; left: 11px; padding: 6px 8px; }
   .location-tag strong { font-size: 14px; }
 }
 @media (max-width: 370px) {
-  .hotbar { grid-auto-columns: 25px; }
+  .hotbar { grid-auto-columns: minmax(0, 25px); }
   .brand { gap: 3px; }
   .brand-mark { width: 24px; height: 24px; }
   .brand-type h1 { font-size: 13px; }
@@ -390,6 +390,10 @@ button.hotbar-slot:hover { background: #344243; border-color: #78908a; }
   .dock-actions .build-toggle { min-width: 33px; justify-content: center; }
 }
 @media (max-width: 425px) {
+  .game-shell[data-controls='mobile'] .hotbar[data-compact='true'] {
+    grid-template-columns: repeat(4, 33px); grid-auto-flow: row; grid-auto-rows: 29px;
+  }
+  .game-shell[data-controls='mobile'] .hotbar[data-compact='true'] .hotbar-slot { aspect-ratio: auto; }
   .topbar-inner { grid-template-columns: minmax(28px, 1fr) auto auto; }
   .brand-type { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }

@@ -1,4 +1,4 @@
-const VERSION = '0.9.0';
+const VERSION = '1.0.0';
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = `terraforge:${SCOPE}:`;
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;

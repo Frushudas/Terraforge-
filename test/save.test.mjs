@@ -452,6 +452,34 @@ test('queued save commits and a failed write preserve active and rolling backups
   assert.deepEqual(await store.backup(), first);
 });
 
+test('release-only writes and empty-stack cleanup preserve the previous recovery point', async () => {
+  const storage = memoryStorage();
+  const stageNine = openStore(storage);
+  const opening = snapshot('release-update');
+  opening.gameVersion = '0.9.0';
+  opening.vehicles = [{ id: 'mini', x: 52, y: -23, facing: 1, cargo: { copper: 8 } }];
+  opening.research = { points: 3, unlocked: ['field_surveys'], redeemed: [makeReadingCode(8, 'BOOKA001')] };
+  await stageNine.save(opening);
+  const active = { ...opening, inventory: { ...opening.inventory, copper: 0 }, player: { ...opening.player, x: 113 } };
+  await stageNine.save(active);
+
+  const release = openStore(storage);
+  const saved = await release.load();
+  assert.deepEqual(saved, active);
+  const inventory = { ...saved.inventory };
+  delete inventory.copper;
+  const updated = { ...saved, gameVersion: GAME_VERSION, inventory };
+  await release.save(updated);
+  await release.save(updated);
+  assert.deepEqual(await release.load(), updated);
+  assert.deepEqual(await release.backup(), opening);
+
+  const fieldChange = { ...updated, credits: updated.credits + 1 };
+  await release.save(fieldChange);
+  assert.deepEqual(await release.backup(), updated);
+  assert.deepEqual(await release.load(), fieldChange);
+});
+
 test('replacing a world preserves the displaced save independently of later autosaves', async () => {
   const store = openStore();
   const before = snapshot('original');

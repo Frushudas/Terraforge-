@@ -17,6 +17,7 @@ const BUILT_TILES = new Set([MAT.BRICK, MAT.PLATFORM, MAT.LADDER, MAT.LIGHT]);
 const tileAt = value => Math.floor(value / TILE);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const count = value => Number.isSafeInteger(value) ? Math.max(0, value) : 0;
+const increment = value => Math.min(Number.MAX_SAFE_INTEGER, value + 1);
 
 export class Game {
   constructor(saved = {}, seed = START_SEED, now = Date.now()) {
@@ -70,6 +71,7 @@ export class Game {
     this.lastNoticeAt = -100;
     this.noticeText = '';
     this.footstepAt = 0;
+    this.machineSoundAt = 0;
     if (!this.checkCalendar(now)) this.ensureSafePosition();
   }
 
@@ -174,11 +176,13 @@ export class Game {
   }
 
   pickup(material) {
-    if (material.value <= 0) return;
-    this.inventory[material.key] = (this.inventory[material.key] ?? 0) + 1;
-    this.stats.mined++;
-    if (material.id === MAT.COPPER) this.stats.copper++;
+    if (material.value <= 0 || !this.canCollect(material)) return;
+    this.inventory[material.key] = increment(this.inventory[material.key] ?? 0);
+    this.stats.mined = increment(this.stats.mined);
+    if (material.id === MAT.COPPER) this.stats.copper = increment(this.stats.copper);
   }
+
+  canCollect(material) { return (this.inventory[material.key] ?? 0) < Number.MAX_SAFE_INTEGER; }
 
   equipPick(id) {
     if (!this.ownedPicks.includes(id)) return false;
@@ -365,8 +369,8 @@ export class Game {
       canCut: (x, y) => !pavedTile(x, y),
       onBreak: (tx, ty, id) => {
         const material = MATERIALS[id];
-        if (material.value > 0) this.stats.mined++;
-        if (id === MAT.COPPER) this.stats.copper++;
+        if (material.value > 0) this.stats.mined = increment(this.stats.mined);
+        if (id === MAT.COPPER) this.stats.copper = increment(this.stats.copper);
         this.dust(tx, ty, material, 11);
         this.audio.hit(material, true);
       },
@@ -427,8 +431,8 @@ export class Game {
         (x, y) => !pavedTile(x, y));
     if (result.ok) {
       if (!this.removeMode) {
-        this.stats.placed++;
-        if (result.object) this.stats.machines++;
+        this.stats.placed = increment(this.stats.placed);
+        if (result.object) this.stats.machines = increment(this.stats.machines);
       }
       this.player.building = 0.28;
       this.audio.confirm();
@@ -591,6 +595,10 @@ export class Game {
         : `${material.name} needs a tier ${material.hardness} pickaxe.`);
       return;
     }
+    if (!this.canCollect(material)) {
+      this.announce('This material stack is full.');
+      return;
+    }
     if (this.pick.energy && this.gear.energy < 1) {
       this.mining = null;
       this.announce('Drill cell low. Release Mine to recharge.');
@@ -625,7 +633,7 @@ export class Game {
       const x = tx + (vertical ? offset : 0);
       const y = ty + (vertical ? 0 : offset);
       const material = MATERIALS[this.world.get(x, y)];
-      if (!material?.resource || material.hardness > this.pick.hardness || material.time > primary.time
+      if (!material?.resource || !this.canCollect(material) || material.hardness > this.pick.hardness || material.time > primary.time
         || pavedTile(x, y) || !this.canReach(x, y) || !this.world.set(x, y, AIR)) continue;
       this.pickup(material);
       this.dust(x, y, material, 8);
@@ -654,6 +662,14 @@ export class Game {
         const options = this.research.unlocked.includes('energy_efficiency') ? EFFICIENT_FACTORY : undefined;
         this.factory.step(this.factoryElapsed, this.world, (x, y) => !pavedTile(x, y), options);
         this.factoryElapsed = 0;
+      }
+      if (this.audio.enabled && this.time >= this.machineSoundAt) {
+        this.machineSoundAt = this.time + 0.74;
+        const x = this.player.x / TILE;
+        const y = this.player.y / TILE;
+        if (this.factory.objects.some(object => object.active && Math.hypot(x - object.x, y - object.y) < 6)) {
+          this.audio.machine();
+        }
       }
     }
     this.stats.deepest = Math.max(this.stats.deepest, this.depth);
