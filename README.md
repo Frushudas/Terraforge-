@@ -62,6 +62,12 @@ Buy bracing from **Frame & Rail** and reinforce important rooms in Build mode. T
 
 After a quake, open **Pause → Recovery** and choose **Recover all** to return recovered equipment and materials to your pack.
 
+## Stage 9 research
+
+Reading sessions can cover any book and take place outside Terraforge. Paste the reward code from a session into **Pause → Redeem Code** to receive Research Points. Open **Pause → Research** to spend points on technologies and **Upgrade Catalogue** to check requirements and find the shops that stock the gear. Buy unlocked equipment with Credits at its shop. [Reading code generation](./READING_CODES.md)
+
+The source registries list available equipment, construction kits, and research requirements. [Equipment](./js/equipment.js) · [Industrial kits](./js/industry.js) · [Research](./js/research.js)
+
 ## Save and move a world
 
 Terraforge saves locally during play. Pause and choose **Export Save** to download `terraforge-save.json`. On another device or hosting address, pause and choose **Import Save** to load that file. **Restore Backup** is available in the pause menu for local recovery. [Save format and migrations](./SAVE_FORMAT.md)

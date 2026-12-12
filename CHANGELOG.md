@@ -1,5 +1,11 @@
 # Terraforge changelog
 
+## 0.9.0 · Stage 9 playtest
+
+- Reading reward codes award Research Points offline. Saves carry redemption history across updates and transfers.
+- The Research tree unlocks advanced equipment, automation, transport, sensing, reinforcement, and power. The Upgrade Catalogue shows requirements and where to buy gear.
+- Chromium verified offline redemption, separate Research Point spending, and duplicate rejection after reloading the saved world.
+
 ## 0.8.0 · Stage 8 playtest
 
 - Scheduled earthquakes regenerate exposed underground terrain while preserving reinforced cells and essential surface infrastructure. The next date derives from the world seed and is saved.
@@ -46,7 +52,7 @@
 
 ## Development progress
 
-The build is at the Stage 8 playtest checkpoint. Stage 9 covers reading-based research. Release checks follow in Stage 10.
+The build is at the Stage 9 playtest checkpoint. Stage 10 covers release checks and deployment.
 
 ## Known limits
 

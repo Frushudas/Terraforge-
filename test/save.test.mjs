@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { makeReadingCode } from '../js/research.js';
 import { GAME_VERSION, SAVE_FILENAME, SAVE_VERSION, SaveStore, validateSave } from '../js/save.js';
 import { MAT, World } from '../js/world.js';
 
 const LEGACY_KEY = 'terraforge.frontier.v1';
 
 const starterGear = () => ({ light: 'basic', lights: ['basic'], scanner: null, scanners: [], energy: 100 });
+const starterResearch = () => ({ points: 0, unlocked: [], redeemed: [] });
 
 function memoryStorage() {
   const data = new Map();
@@ -53,6 +55,7 @@ function snapshot(seed) {
     vehicles: [], mounted: null,
     gear: starterGear(),
     recovery: {},
+    research: starterResearch(),
     inventory: { ...stageThree.inventory, platform: 3 },
     stats: { ...stageThree.stats, placed: 2, machines: 1 },
   };
@@ -118,6 +121,7 @@ test('stage two upgrade preserves the world and every existing recovery point', 
     vehicles: [], mounted: null,
     gear: starterGear(),
     recovery: {},
+    research: starterResearch(),
     stats: { ...active.stats, sold: 0, placed: 0, machines: 0 },
   });
   assert.equal(new World(upgraded.world.seed, upgraded.world).get(4, 0), MAT.AIR);
@@ -167,6 +171,7 @@ test('stage three upgrade retains economy progress and existing migration backup
     factory: [], kitGranted: false, vehicles: [], mounted: null,
     gear: starterGear(),
     recovery: {},
+    research: starterResearch(),
     stats: { ...active.stats, placed: 0, machines: 0 },
   });
   assert.deepEqual(await store.backup('migration'), migrated);
@@ -364,6 +369,50 @@ test('invalid earthquake records and recovered items cannot replace a save', asy
   }
   for (const recovery of [null, [], { not_a_real_item: 1 }, { copper: -1 }, { crate: 1.25 }, { steel_pick: 1 }]) {
     await assert.rejects(store.import({ ...state, recovery }), { code: 'invalid-save' });
+    assert.equal(storage.getItem(store.localKey), stored);
+  }
+});
+
+test('pre-Stage-9 saves keep their world progress and gain an empty research ledger', () => {
+  const old = snapshot();
+  old.gameVersion = '0.8.0';
+  old.recovery = { crate: 1 };
+  delete old.research;
+  assert.deepEqual(validateSave(old), { ...old, research: starterResearch() });
+});
+
+test('research ownership, points and redeemed codes survive storage and portable copies', async () => {
+  const store = openStore();
+  const state = snapshot();
+  state.research = {
+    points: 5,
+    unlocked: ['deep_hand_tools', 'field_surveys'],
+    redeemed: [makeReadingCode(7, 'BOOKA001'), makeReadingCode(4, 'BOOKB002')],
+  };
+  await store.save(state);
+  assert.deepEqual(await store.load(), state);
+  assert.deepEqual(await openStore().import((await store.export()).text), state);
+  await store.save({ ...state, research: { ...state.research, points: 3 } });
+  assert.deepEqual(await store.backup(), state);
+  assert.deepEqual(await store.restoreBackup(), state);
+});
+
+test('malformed research and reused code nonces cannot replace a save', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const state = snapshot();
+  await store.save(state);
+  const stored = storage.getItem(store.localKey);
+  const code = makeReadingCode(4, 'BOOKA001');
+  const sameNonce = makeReadingCode(7, 'BOOKA001');
+  assert.notEqual(code, sameNonce);
+  for (const fields of [
+    { points: -1 }, { points: 1.5 }, { points: '7' }, { points: Infinity },
+    { unlocked: ['not_a_technology'] }, { unlocked: ['fast_transport', 'fast_transport'] },
+    { unlocked: ['constructor'] }, { redeemed: ['not-a-code'] }, { redeemed: [code.toLowerCase()] },
+    { redeemed: [code, code] }, { redeemed: [code, sameNonce] },
+  ]) {
+    await assert.rejects(store.import({ ...state, research: { ...state.research, ...fields } }), { code: 'invalid-save' });
     assert.equal(storage.getItem(store.localKey), stored);
   }
 });

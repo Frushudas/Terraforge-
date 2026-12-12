@@ -41,7 +41,8 @@ export const SHOPS = Object.freeze([
   }),
   Object.freeze({
     id: 'rustwater-machinery', name: 'Foundry Supply', type: 'machinery', district: 'Rustwater Outpost',
-    x: 840, y: -110, w: 178, h: 110, doorX: 929, kits: Object.freeze(['miner', 'belt', 'crusher', 'furnace', 'crate', 'generator']),
+    x: 840, y: -110, w: 178, h: 110, doorX: 929, kits: Object.freeze(['miner', 'belt', 'crusher', 'furnace', 'crate', 'generator',
+      'belt_fast', 'belt_vertical', 'splitter', 'sorter', 'cargo_lift']),
   }),
   Object.freeze({
     id: 'rustwater-rigs', name: 'Rig Works', type: 'vehicle', district: 'Rustwater Outpost',
@@ -56,6 +57,11 @@ export const SHOPS = Object.freeze([
   Object.freeze({
     id: 'highland-exchange', name: 'Junction Assay', type: 'exchange', district: 'Highland Junction',
     x: -1540, y: -91, w: 161, h: 91, doorX: -1459,
+  }),
+  Object.freeze({
+    id: 'highland-machinery', name: 'Mill Supply', type: 'machinery', district: 'Highland Junction',
+    x: -1351, y: -97, w: 74, h: 97, doorX: -1314,
+    kits: Object.freeze(['miner_mk2', 'miner_mk3', 'crusher_mk2', 'furnace_mk2', 'refinery', 'warehouse', 'generator_mk2', 'battery']),
   }),
 ]);
 

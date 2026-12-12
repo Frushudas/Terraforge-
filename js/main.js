@@ -2,6 +2,7 @@ import { Game, START_SEED } from './game.js';
 import { LIGHTS, SCANNERS, VEHICLES, cargoCount } from './equipment.js';
 import { BUILD, acceptsMaterial, resourceInfo } from './industry.js';
 import { Renderer } from './render.js';
+import { RESEARCH_BRANCHES, TECHNOLOGIES, requiredTechnology } from './research.js';
 import { SaveStore } from './save.js';
 import { PICKS, quoteSale, unitPrice } from './town.js';
 import { UI } from './ui.js';
@@ -40,6 +41,9 @@ let accumulator = 0;
 let dirtyFrame = true;
 let changingWorld = false;
 let shopFeedback = '';
+let researchFeedback = '';
+let redeemInput = '';
+let catalogueFilter = 'Tools';
 let interactingMachine = null;
 let interactingRig = null;
 let lastActivity = performance.now();
@@ -74,6 +78,7 @@ function renderHUD() {
   ui.render({
     depth: game.depth,
     credits: game.credits,
+    researchPoints: game.research.points,
     samples: game.sampleCount,
     seed: game.world.seed,
     location: game.location,
@@ -146,6 +151,11 @@ function gearRow(kind, item) {
     description: `${item.description} Range ${isLight ? Math.round(item.radius / 24) : item.radius} tiles.` };
 }
 
+function offerPrice(kind, item) {
+  const lock = game.lockedTechnology(kind, item.id);
+  return { locked: Boolean(lock), label: `${item.cost} Credits${lock ? ` · ${lock.name}` : ''}` };
+}
+
 function shopSpec(shop) {
   if (!shop) return { title: 'Shop', body: 'Walk up to the shop door to trade.', actions: [done('Back to world')] };
   const dialog = { title: shop.name, subtitle: `${shop.district} · ${game.credits} Credits`, actions: [done('Back to world')] };
@@ -155,9 +165,11 @@ function shopSpec(shop) {
       const owned = (kind === 'light' ? game.gear.lights : game.gear.scanners).includes(item.id);
       const equipped = game.gear[kind] === item.id;
       const value = `${kind}/${item.id}`;
-      return { ...gearRow(kind, item), meta: equipped ? 'Equipped' : owned ? 'Owned' : `${item.cost} Credits`,
+      const price = offerPrice(kind, item);
+      return { ...gearRow(kind, item), meta: equipped ? 'Equipped' : owned ? 'Owned' : price.label,
         actions: equipped ? [] : owned ? [button('Equip', 'equip-survey', { value })]
-          : [button(`Buy for ${item.cost}`, 'buy-survey', { value, disabled: game.credits < item.cost })] };
+          : [button(price.locked ? 'Research required' : `Buy for ${item.cost}`, 'buy-survey',
+            { value, disabled: price.locked || game.credits < item.cost })] };
     }) };
   }
   if (shop.rigs) {
@@ -166,9 +178,11 @@ function shopSpec(shop) {
       items: shop.rigs.map(id => {
         const model = VEHICLES[id];
         const owned = game.vehicles.some(rig => rig.id === id);
-        return { name: model.name, icon: 'machinery', meta: owned ? 'Owned' : `${model.cost} Credits`,
+        const price = offerPrice('vehicle', model);
+        return { name: model.name, icon: 'machinery', meta: owned ? 'Owned' : price.label,
           description: `${model.description} Tier ${model.hardness} · ${model.cargo} cargo slots.`,
-          actions: owned ? [] : [button(`Buy for ${model.cost}`, 'buy-rig', { value: id, disabled: game.credits < model.cost, primary: true })] };
+          actions: owned ? [] : [button(price.locked ? 'Research required' : `Buy for ${model.cost}`, 'buy-rig',
+            { value: id, disabled: price.locked || game.credits < model.cost, primary: true })] };
       }),
     };
   }
@@ -178,9 +192,11 @@ function shopSpec(shop) {
       body: shopFeedback || undefined,
       items: shop.kits.map(id => {
         const kit = BUILD[id];
-        return { name: kit.name, description: kit.description, icon: kit.kind, meta: `${kit.cost} Credits`,
-          actions: [button('Buy 1', 'buy-kit', { value: id, disabled: game.credits < kit.cost, primary: true }),
-            button('Buy 5', 'buy-kit-pack', { value: id, disabled: game.credits < kit.cost * 5 })] };
+        const price = offerPrice('build', kit);
+        return { name: kit.name, description: kit.description, icon: kit.kind, meta: price.label,
+          actions: price.locked ? [button('Research required', 'buy-kit', { disabled: true })]
+            : [button('Buy 1', 'buy-kit', { value: id, disabled: game.credits < kit.cost, primary: true }),
+              button('Buy 5', 'buy-kit-pack', { value: id, disabled: game.credits < kit.cost * 5 })] };
       }),
     };
   }
@@ -192,9 +208,11 @@ function shopSpec(shop) {
         const pick = PICKS[id];
         const owned = game.ownedPicks.includes(id);
         const equipped = game.equippedPick === id;
+        const price = offerPrice('pick', pick);
         const actions = owned ? (equipped ? [] : [button('Equip', 'equip-pick', { value: id })])
-          : [button(`Buy for ${pick.cost}`, 'buy-pick', { value: id, disabled: game.credits < pick.cost, primary: true })];
-        return { ...pickRow(pick), meta: equipped ? 'Equipped' : owned ? 'Owned' : `${pick.cost} Credits`, actions };
+          : [button(price.locked ? 'Research required' : `Buy for ${pick.cost}`, 'buy-pick',
+            { value: id, disabled: price.locked || game.credits < pick.cost, primary: true })];
+        return { ...pickRow(pick), meta: equipped ? 'Equipped' : owned ? 'Owned' : price.label, actions };
       }),
     };
   }
@@ -223,6 +241,7 @@ function machineSpec(machine) {
   if (machine.buffer.length) info.push(`${build.kind === 'crate' ? 'Storage' : 'Input'} · ${list(machine.buffer)}`);
   if (machine.output.length) info.push(`Output · ${list(machine.output)}`);
   if (build.kind === 'generator') info.push(`Fuel reserve · ${Math.ceil(machine.fuel)} seconds at full load`);
+  if (build.kind === 'battery') info.push(`Stored energy · ${Math.floor(machine.fuel)} / ${build.chargeCapacity} power-seconds`);
   if (shopFeedback) info.push(shopFeedback);
   const items = game.resources().filter(item => acceptsMaterial(machine, item.key)).map(item => {
     const actions = [button('Load 1', 'load-one', { value: item.key })];
@@ -234,14 +253,79 @@ function machineSpec(machine) {
   return { title: build.name, subtitle: machine.status, body: info, items, actions };
 }
 
+function researchSpec() {
+  return {
+    title: 'Research', subtitle: `${game.research.points} Research Points`,
+    body: [researchFeedback, 'Research unlocks capabilities. Spend Credits at shops to buy the equipment.'],
+    items: Object.values(TECHNOLOGIES).map(tech => {
+      const completed = game.research.unlocked.includes(tech.id);
+      const missing = tech.requires.filter(id => !game.research.unlocked.includes(id));
+      const needs = missing.map(id => TECHNOLOGIES[id].name).join(', ');
+      return {
+        name: tech.name, description: [RESEARCH_BRANCHES[tech.branch], tech.description, needs ? `Requires ${needs}.` : ''].filter(Boolean).join(' · '),
+        meta: completed ? 'Unlocked' : `${tech.cost} RP`, icon: 'research',
+        actions: completed ? [] : [button('Unlock', 'unlock-tech', { value: tech.id,
+          disabled: Boolean(missing.length) || game.research.points < tech.cost, primary: true })],
+      };
+    }),
+    actions: [button('Redeem Code', 'redeem'), button('Upgrade Catalogue', 'catalogue'), done('Back to world')],
+  };
+}
+
+function catalogueSpec() {
+  const machine = kit => !kit.tile && !kit.tier;
+  const groups = {
+    Tools: Object.values(PICKS).map(item => ['pick', item]),
+    Rigs: Object.values(VEHICLES).map(item => ['vehicle', item]),
+    Industry: Object.values(BUILD).filter(machine).map(item => ['build', item]),
+    Construction: Object.values(BUILD).filter(kit => !machine(kit)).map(item => ['build', item]),
+    Survey: [...Object.values(LIGHTS).map(item => ['light', item]), ...Object.values(SCANNERS).map(item => ['scanner', item])],
+  };
+  const owned = {
+    pick: id => game.ownedPicks.includes(id),
+    vehicle: id => game.vehicles.some(rig => rig.id === id),
+    build: id => Boolean(game.inventory[id]) || game.factory.objects.some(object => object.id === id),
+    light: id => game.gear.lights.includes(id),
+    scanner: id => game.gear.scanners.includes(id),
+  };
+  return {
+    title: 'Upgrade Catalogue', subtitle: catalogueFilter,
+    items: groups[catalogueFilter].map(([kind, item]) => {
+      const tech = requiredTechnology(kind, item.id);
+      const knows = !tech || game.research.unlocked.includes(tech.id);
+      const status = owned[kind](item.id) ? 'Owned' : knows ? `${item.cost} Credits` : 'Research required';
+      const specs = kind === 'vehicle' ? `Tier ${item.hardness} · ${item.cargo} cargo · ${item.cost} Credits`
+        : kind === 'build' ? `${item.w}×${item.h} tiles · ${item.cost} Credits` : `${item.cost} Credits`;
+      const row = kind === 'pick' ? pickRow(item) : kind === 'light' || kind === 'scanner' ? gearRow(kind, item)
+        : { name: item.name, description: item.description, icon: kind === 'vehicle' ? 'machinery' : item.kind };
+      const stock = { pick: 'picks', vehicle: 'rigs', build: 'kits', light: 'lamps', scanner: 'scanners' }[kind];
+      const sellers = game.towns.filter(shop => shop[stock]?.includes(item.id)).map(shop => shop.name).join(', ');
+      return { ...row, meta: status, description: [row.description, specs,
+        tech ? `${tech.name} research · ${tech.cost} RP` : '', sellers].filter(Boolean).join(' · ') };
+    }),
+    actions: [...Object.keys(groups).map(value => button(value, 'catalogue-filter', { value, primary: value === catalogueFilter })),
+      button('Research', 'research'), done('Back to world')],
+  };
+}
+
 function panelSpec(kind) {
   if (kind === 'shop') return shopSpec(game.nearbyShop);
   if (kind === 'machine' && interactingMachine) return machineSpec(interactingMachine);
+  if (kind === 'research') return researchSpec();
+  if (kind === 'catalogue') return catalogueSpec();
+  if (kind === 'redeem') return {
+    title: 'Redeem Code', subtitle: `${game.research.points} Research Points`,
+    body: [researchFeedback, 'Enter a reward code from a completed reading session. Any book qualifies.'],
+    fields: [{ name: 'code', label: 'Reading reward code', type: 'text', placeholder: 'TF1-…', maxLength: 64,
+      required: true, value: redeemInput }],
+    actions: [button('Redeem', 'redeem-submit', { submit: true, primary: true }),
+      button('Research', 'research'), done('Back to world')],
+  };
   if (kind === 'geology') {
     const history = game.world.events.slice(-10).reverse();
     return {
       title: 'Geology', subtitle: 'Earthquake journal',
-      body: [`Next event · ${dateFormat.format(game.world.nextEarthquakeAt)}`,
+      body: [game.world.nextEarthquakeAt === null ? 'No event scheduled.' : `Next event · ${dateFormat.format(game.world.nextEarthquakeAt)}`,
         'Unreinforced rock regenerates every 30–60 days. Bracing works in the upper 25% of the world.'],
       items: history.map(event => ({ name: `Earthquake ${event.generation}`, meta: dateFormat.format(event.at) })),
       actions: [button('Recovery', 'recovery'), done('Back to world')],
@@ -328,6 +412,9 @@ function panelSpec(kind) {
       { name: 'Emergency recovery', description: game.rescueWait ? `Available in ${Math.ceil(game.rescueWait / 60)} min of play.`
         : 'Call for extraction when you are stuck underground.',
         actions: [button('Return to surface', 'rescue', { disabled: game.depth < 2 || game.rescueWait > 0 })] },
+      { name: 'Research', description: `${game.research.points} RP`, actions: [
+        button('Research', 'research'), button('Upgrade Catalogue', 'catalogue'), button('Redeem Code', 'redeem'),
+      ] },
     ],
     actions: [button('Geology', 'geology'), button('Recovery', 'recovery'),
       button('New World', 'new-world'), button('Settings', 'settings'), done()],
@@ -351,6 +438,8 @@ function closePanel() {
   }
   panel = null;
   shopFeedback = '';
+  researchFeedback = '';
+  redeemInput = '';
   interactingMachine = null;
   interactingRig = null;
   idlePaused = false;
@@ -503,13 +592,40 @@ async function replaceWorld(operation) {
   if (!panel) void saveField(true);
 }
 
-async function action({ detail: { action: command, value } }) {
+async function action({ detail: { action: command, value, fields } }) {
   if (!game || changingWorld) return;
   lastActivity = performance.now();
   if (command === 'close') closePanel();
   if (command === 'pause') panel === 'pause' ? closePanel() : openPanel('pause');
   if (command === 'pause-menu') openPanel('pause');
   if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery', 'geology', 'recovery'].includes(command)) openPanel(command);
+  if (['research', 'catalogue', 'redeem'].includes(command)) {
+    researchFeedback = '';
+    openPanel(command);
+  }
+  if (command === 'catalogue-filter' && panel === 'catalogue') {
+    catalogueFilter = value;
+    ui.dialog(catalogueSpec());
+  }
+  if (command === 'redeem-submit' && panel === 'redeem') {
+    redeemInput = fields?.code ?? '';
+    const before = game.research.points;
+    const result = game.redeemCode(redeemInput);
+    researchFeedback = result.ok ? `${game.research.points - before} Research Points added.` : result.reason;
+    if (result.ok) {
+      redeemInput = '';
+      void saveField(true);
+    }
+    ui.dialog(panelSpec(panel));
+    renderHUD();
+  }
+  if (command === 'unlock-tech' && panel === 'research') {
+    const result = game.researchTech(value);
+    researchFeedback = result.ok ? `${TECHNOLOGIES[value].name} unlocked.` : result.reason;
+    if (result.ok) void saveField(true);
+    ui.dialog(panelSpec(panel));
+    renderHUD();
+  }
   if (command === 'collect-recovery' && panel === 'recovery' && game.collectRecovery()) {
     ui.dialog(panelSpec(panel));
     renderHUD();

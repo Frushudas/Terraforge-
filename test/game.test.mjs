@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../js/game.js';
+import { TECHNOLOGIES, makeReadingCode, requiredTechnology } from '../js/research.js';
 import { MAT, TILE, World } from '../js/world.js';
 
 const idle = { x: 0, y: 0, mine: false, run: false };
@@ -197,11 +198,37 @@ test('survey gear widens the headlamp and shows time-limited, approximate return
   assert.equal(game.scan, null);
   assert.equal(game.scanCooldown, 0);
   game.player.x = -186;
+  assert.equal(game.buySurveyGear('scanner', 'radar').ok, false);
+  assert.equal(game.redeemCode(makeReadingCode(60, 'TEST0007')).ok, true);
+  function study(id) {
+    for (const required of TECHNOLOGIES[id].requires) study(required);
+    if (!game.research.unlocked.includes(id)) assert.equal(game.researchTech(id).ok, true);
+  }
+  study(requiredTechnology('scanner', 'radar').id);
   assert.equal(game.buySurveyGear('scanner', 'radar').ok, true);
   assert.match(game.scanTerrain().reason, /rated/);
   const restored = new Game(game.snapshot());
   assert.equal(restored.gear.light, 'improved');
   assert.equal(restored.gear.scanner, 'radar');
+});
+
+test('reading rewards persist and research unlocks paid equipment without converting Credits', () => {
+  const game = new Game({ credits: 1500 });
+  game.player.x = -1715;
+  assert.match(game.buyPick('electric').reason, /Research/);
+  const code = makeReadingCode(15, 'BOOK0015');
+  assert.equal(game.redeemCode(code).ok, true);
+  assert.equal(game.credits, 1500);
+  assert.equal(game.researchTech('powered_cutting').ok, false);
+  assert.equal(game.researchTech('deep_hand_tools').ok, true);
+  assert.equal(game.researchTech('powered_cutting').ok, true);
+  assert.equal(game.research.points, 1);
+  assert.equal(game.buyPick('electric').ok, true);
+  assert.equal(game.credits, 0);
+  const restored = new Game(game.snapshot());
+  assert.equal(restored.pick.id, 'electric');
+  assert.equal(restored.redeemCode(code.toLowerCase()).ok, false);
+  assert.equal(restored.research.points, 1);
 });
 
 test('an overdue earthquake settles the terrain and recovers buried machines without production', () => {

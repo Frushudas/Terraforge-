@@ -3,6 +3,7 @@ import { FieldAudio } from './audio.js';
 import { LIGHTS, SCANNERS, VEHICLES, cargoCount, createVehicle, scanWorld, stepVehicle } from './equipment.js';
 import { BUILD, Factory, resourceInfo } from './industry.js';
 import { bodyIsBlocked, clearLine, createPlayer, stepPlayer } from './player.js';
+import { redeemReading, requiredTechnology, unlockTechnology } from './research.js';
 import { GAME_VERSION, SAVE_VERSION, WORLD_GENERATION_VERSION } from './save.js';
 import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quoteKits, quotePurchase, quoteSale, shopFootprint } from './town.js';
 
@@ -10,6 +11,7 @@ export const START_SEED = 'TF-0248';
 export { FIELD_PICK, GAME_VERSION };
 const RESCUE_COOLDOWN = 180;
 const MAX_PARTICLES = 150;
+const EFFICIENT_FACTORY = Object.freeze({ efficiency: 0.75 });
 const START_KITS = Object.freeze({ ladder: 12, block: 10, platform: 6, lamp: 3, crate: 1 });
 const BUILT_TILES = new Set([MAT.BRICK, MAT.PLATFORM, MAT.LADDER, MAT.LIGHT]);
 const tileAt = value => Math.floor(value / TILE);
@@ -33,6 +35,8 @@ export class Game {
     this.factory = new Factory(saved.factory);
     this.factoryElapsed = 0;
     this.recovery = { ...saved.recovery };
+    this.research = { points: saved.research?.points ?? 0, unlocked: [...(saved.research?.unlocked ?? [])],
+      redeemed: [...(saved.research?.redeemed ?? [])] };
     this.quakeStrength = 0;
     this.eventNotice = '';
     this.vehicles = (saved.vehicles ?? []).filter(vehicle => VEHICLES[vehicle.id]).map(vehicle => ({
@@ -159,6 +163,7 @@ export class Game {
       kitGranted: true,
       factory: this.factory.snapshot(),
       recovery: { ...this.recovery },
+      research: { points: this.research.points, unlocked: this.research.unlocked.slice(), redeemed: this.research.redeemed.slice() },
       vehicles: this.vehicles.map(({ id, x, y, facing, cargo }) => ({ id, x, y, facing, cargo: { ...cargo } })),
       mounted: this.mounted,
       gear: { ...this.gear, lights: this.gear.lights.slice(), scanners: this.gear.scanners.slice() },
@@ -182,9 +187,39 @@ export class Game {
     return true;
   }
 
+  lockedTechnology(kind, id) {
+    const technology = requiredTechnology(kind, id);
+    return technology && !this.research.unlocked.includes(technology.id) ? technology : null;
+  }
+
+  redeemCode(code) {
+    const result = redeemReading(this.research, code);
+    if (result.ok) {
+      this.research = result.research;
+      this.audio.confirm();
+    }
+    return result;
+  }
+
+  researchTech(id) {
+    const result = unlockTechnology(this.research, id);
+    if (result.ok) {
+      this.research = result.research;
+      this.audio.confirm();
+    }
+    return result;
+  }
+
+  researchGate(kind, id) {
+    const technology = this.lockedTechnology(kind, id);
+    return technology ? { ok: false, reason: `Unlock ${technology.name} in Research first.` } : null;
+  }
+
   buyPick(id) {
     const result = quotePurchase(this.nearbyShop, id, this.credits, this.ownedPicks);
     if (!result.ok) return result;
+    const locked = this.researchGate('pick', id);
+    if (locked) return locked;
     this.credits = result.credits;
     this.ownedPicks = result.ownedPicks;
     this.equipPick(id);
@@ -205,6 +240,8 @@ export class Game {
   buyKits(id, amount) {
     const result = quoteKits(this.nearbyShop, id, amount, this.credits, this.inventory);
     if (!result.ok) return result;
+    const locked = this.researchGate('build', id);
+    if (locked) return locked;
     this.credits = result.credits;
     this.inventory = result.inventory;
     this.audio.confirm();
@@ -217,6 +254,8 @@ export class Game {
     const model = VEHICLES[id];
     if (this.vehicles.some(rig => rig.id === id)) return { ok: false, reason: 'You already own this rig.' };
     if (this.credits < model.cost) return { ok: false, reason: 'More Credits are required for this rig.' };
+    const locked = this.researchGate('vehicle', id);
+    if (locked) return locked;
     for (let x = 1270; x + model.width <= 1438; x += 16) {
       if (this.vehicles.some(rig => rig.y < 24 && rig.y + rig.height > -96
         && x < rig.x + rig.width + 12 && x + model.width > rig.x - 12)) continue;
@@ -237,6 +276,8 @@ export class Game {
     const owned = kind === 'light' ? this.gear.lights : this.gear.scanners;
     if (owned.includes(id)) return { ok: false, reason: 'You already own this device.' };
     if (this.credits < gear.cost) return { ok: false, reason: 'More Credits are required for this device.' };
+    const locked = this.researchGate(kind, id);
+    if (locked) return locked;
     this.credits -= gear.cost;
     owned.push(id);
     this.equipSurveyGear(kind, id);
@@ -610,7 +651,8 @@ export class Game {
     if (this.factory.objects.length) {
       this.factoryElapsed += dt;
       if (this.factoryElapsed >= 0.08) {
-        this.factory.step(this.factoryElapsed, this.world, (x, y) => !pavedTile(x, y));
+        const options = this.research.unlocked.includes('energy_efficiency') ? EFFICIENT_FACTORY : undefined;
+        this.factory.step(this.factoryElapsed, this.world, (x, y) => !pavedTile(x, y), options);
         this.factoryElapsed = 0;
       }
     }

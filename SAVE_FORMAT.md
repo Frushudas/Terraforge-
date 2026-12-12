@@ -22,6 +22,7 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | `mounted` | Optional index into `vehicles`, or `null` when the player is on foot |
 | `gear` | Optional equipment state. `light` and `scanner` identify equipped devices, `lights` and `scanners` list owned devices, and `energy` stores the handheld drill battery charge. |
 | `recovery` | Optional map of item identifiers to counts awaiting collection after a quake |
+| `research` | Optional Research Point balance, unlocked technology identifiers, and redeemed reading-code history |
 | `settings` | Control mode, audio toggle, and volume |
 | `rescueWait` | Remaining recovery cooldown in active-game seconds |
 

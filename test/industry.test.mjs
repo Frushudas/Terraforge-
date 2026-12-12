@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BUILD, Factory, acceptsMaterial, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
+import { SHOPS, quoteSale } from '../js/town.js';
 import { MAT, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
 
-function advance(factory, world, seconds, canExcavate) {
-  for (let frame = 0; frame < seconds * 30; frame++) factory.step(1 / 30, world, canExcavate);
+function advance(factory, world, seconds, canExcavate, options) {
+  for (let frame = 0; frame < seconds * 30; frame++) factory.step(1 / 30, world, canExcavate, options);
 }
 
 test('a powered mining line consumes its vein and makes ingots', () => {
@@ -241,4 +242,114 @@ test('earthquake recovery with an overflowing stack leaves the entire recovery p
   assert.equal(factory.onQuake(world, recovery), 2);
   assert.deepEqual(recovery, { crate: 1, coal: 1, furnace: 1, copper_ingot: 1 });
   assert.equal(factory.objects.length, 0);
+});
+
+test('a battery stores paid generator power, survives reload, and supplies backup', () => {
+  const world = new World('battery-backup');
+  const factory = new Factory();
+  const bag = { generator: 1, battery: 1, crusher: 1, coal: 1, copper: 1 };
+  assert.equal(factory.place('generator', -10, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('battery', -4, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('crusher', 0, -1, 1, world, bag).ok, true);
+  advance(factory, world, 4);
+  assert.equal(factory.at(-4, -1).fuel, 0);
+
+  assert.equal(factory.insert(-10, -1, 'coal', 1, bag).ok, true);
+  advance(factory, world, 4);
+  const charge = factory.at(-4, -1).fuel;
+  assert.ok(Math.abs(charge - 8) < 1e-8);
+  assert.ok(Math.abs(factory.at(-10, -1).fuel - 98) < 1e-8);
+  assert.equal(bag.coal, 0);
+  assert.throws(() => validateFactorySnapshot([{ id: 'battery', x: 0, y: -1, dir: 1, fuel: 65 }]), /state/i);
+
+  const restored = new Factory(factory.snapshot());
+  assert.equal(restored.at(-4, -1).fuel, charge);
+  assert.equal(restored.remove(-10, -1, bag, world).ok, true);
+  assert.equal(restored.insert(0, -1, 'copper', 1, bag).ok, true);
+  advance(restored, world, 2);
+  assert.deepEqual(restored.at(0, -1).output, ['crushed_copper']);
+  assert.ok(restored.at(-4, -1).fuel < charge);
+  assert.equal(restored.remove(-4, -1, bag, world).ok, true);
+  assert.equal(restored.place('battery', -4, -1, 1, world, bag).ok, true);
+  assert.equal(restored.at(-4, -1).fuel, 0);
+
+  const nearlyEmpty = new Factory([
+    { id: 'generator', x: -10, y: -1, dir: 1, fuel: 0.01 },
+    { id: 'battery', x: -4, y: -1, dir: 1 },
+  ]);
+  nearlyEmpty.step(0.1, world);
+  assert.ok(Math.abs(nearlyEmpty.at(-4, -1).fuel - 0.04) < 1e-8);
+  assert.ok(nearlyEmpty.at(-10, -1).fuel < 1e-8);
+});
+
+test('the sorter keeps raw and processed output lanes separate under backpressure', () => {
+  const world = new World('sorting');
+  const factory = new Factory();
+  const bag = { sorter: 1, crate: 2, copper: 1, copper_ingot: 1, dirt: 20 };
+  assert.equal(factory.place('sorter', -8, -2, 1, world, bag).ok, true);
+  assert.equal(factory.place('crate', -7, -2, 1, world, bag).ok, true);
+  assert.equal(factory.place('crate', -7, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(-8, -2, 'copper', 1, bag).ok, true);
+  advance(factory, world, 1);
+  assert.deepEqual(factory.at(-7, -2).buffer, ['copper']);
+  assert.deepEqual(factory.at(-7, -1).buffer, []);
+
+  assert.equal(factory.insert(-7, -1, 'dirt', 20, bag).ok, true);
+  assert.equal(factory.insert(-8, -2, 'copper_ingot', 1, bag).ok, true);
+  advance(factory, world, 1);
+  assert.deepEqual(factory.at(-8, -2).output, ['copper_ingot']);
+  assert.deepEqual(factory.at(-7, -2).buffer, ['copper']);
+
+  assert.equal(factory.collect(-7, -1, bag).count, 20);
+  advance(factory, world, 1);
+  assert.deepEqual(factory.at(-7, -1).buffer, ['copper_ingot']);
+});
+
+test('a cargo lift needs power and can move a packet up a two-tile shaft', () => {
+  const world = new World('lift');
+  const factory = new Factory();
+  const bag = { cargo_lift: 1, crate: 1, generator: 1, coal: 1, iron: 1 };
+  const lift = factory.place('cargo_lift', -8, -3, 1, world, bag);
+  assert.equal(lift.ok, true);
+  assert.equal(lift.object.dir, 2);
+  assert.equal(factory.at(-8, -2), lift.object);
+  assert.equal(factory.place('crate', -8, -4, 1, world, bag).ok, true);
+  assert.equal(factory.insert(-8, -2, 'iron', 1, bag).ok, true);
+  advance(factory, world, 1);
+  assert.equal(lift.object.status, 'Needs power');
+  assert.deepEqual(factory.at(-8, -4).buffer, []);
+
+  assert.equal(factory.place('generator', -10, -1, 1, world, bag).ok, true);
+  assert.equal(factory.insert(-10, -1, 'coal', 1, bag).ok, true);
+  advance(factory, world, 1);
+  assert.deepEqual(factory.at(-8, -4).buffer, ['iron']);
+});
+
+test('refining creates a distinctly priced product and efficient power lowers fuel use', () => {
+  const world = new World('refining');
+  const buildLine = () => {
+    const factory = new Factory();
+    const bag = { refinery: 1, generator: 1, crate: 1, coal: 1, copper_ingot: 2 };
+    assert.equal(factory.place('refinery', -8, -1, 1, world, bag).ok, true);
+    assert.equal(factory.place('generator', -10, -1, 1, world, bag).ok, true);
+    assert.equal(factory.place('crate', -6, -1, 1, world, bag).ok, true);
+    assert.equal(factory.insert(-10, -1, 'coal', 1, bag).ok, true);
+    assert.equal(factory.insert(-8, -1, 'copper_ingot', 2, bag).ok, true);
+    assert.equal(acceptsMaterial(factory.at(-8, -1), 'crushed_copper'), false);
+    assert.equal(acceptsMaterial(factory.at(-8, -1), 'fired_dirt'), false);
+    return { factory, bag };
+  };
+  const baseline = buildLine();
+  const upgraded = buildLine();
+  advance(baseline.factory, world, 4);
+  advance(upgraded.factory, world, 4, undefined, { efficiency: 0.75 });
+  const ordinaryFuelUsed = 100 - baseline.factory.at(-10, -1).fuel;
+  const reducedFuelUsed = 100 - upgraded.factory.at(-10, -1).fuel;
+  assert.ok(Math.abs(reducedFuelUsed - ordinaryFuelUsed * 0.75) < 1e-8);
+  assert.equal(upgraded.factory.collect(-6, -1, upgraded.bag).count, 2);
+  assert.equal(upgraded.bag.refined_copper, 2);
+  assert.ok(resourceInfo('refined_copper').value > resourceInfo('copper_ingot').value);
+  const exchange = SHOPS.find(shop => shop.type === 'exchange');
+  const sale = quoteSale(exchange, upgraded.bag, 0, 'refined_copper');
+  assert.equal(sale.credits, 2 * resourceInfo('refined_copper').value);
 });

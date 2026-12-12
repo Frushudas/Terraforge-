@@ -32,8 +32,9 @@ function setColor(node, color) {
   if (color) node.style.color = color;
 }
 
-function publish(action, value) {
-  document.dispatchEvent(new CustomEvent('terra-action', { detail: { action, value } }));
+function publish(action, value, fields) {
+  const detail = fields ? { action, value, fields } : { action, value };
+  document.dispatchEvent(new CustomEvent('terra-action', { detail }));
 }
 
 export class UI {
@@ -43,7 +44,7 @@ export class UI {
     this.layer = document.getElementById('dialog-layer');
     this.container = this.layer.querySelector('.game-dialog');
     this.elements = Object.fromEntries([
-      'hud-credits', 'hud-samples', 'hud-depth', 'hud-location', 'hud-area', 'hud-status', 'hud-tool',
+      'hud-credits', 'hud-research', 'hud-samples', 'hud-depth', 'hud-location', 'hud-area', 'hud-status', 'hud-tool',
       'hud-seed', 'pause-icon', 'context-hint', 'hint-key', 'hint-text', 'notice', 'hotbar',
       'touch-trade', 'touch-trade-label', 'touch-mine', 'touch-place', 'touch-place-label', 'touch-place-icon',
       'build-hud', 'build-selection', 'build-instruction', 'build-toggle', 'build-rotate', 'build-remove',
@@ -52,6 +53,7 @@ export class UI {
       'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-content', 'dialog-actions',
       'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
     ].map((id) => [id, document.getElementById(id)]));
+    this.researchReadout = this.shell.querySelector('.research-readout');
     this.held = Object.fromEntries(heldKeys.map((key) => [key, false]));
     this.pointers = new Map();
     this.controlMode = '';
@@ -122,6 +124,9 @@ export class UI {
     }
 
     if (state.credits !== undefined) text(els['hud-credits'], numberFormat.format(state.credits));
+    const showResearch = Number.isFinite(state.researchPoints);
+    this.researchReadout.hidden = !showResearch;
+    if (showResearch) text(els['hud-research'], numberFormat.format(state.researchPoints));
     if (state.depth !== undefined) text(els['hud-depth'], typeof state.depth === 'number' ? `${numberFormat.format(state.depth)} m` : state.depth);
     if (state.samples !== undefined) text(els['hud-samples'], numberFormat.format(state.samples));
     if (state.seed !== undefined) text(els['hud-seed'], state.seed);
@@ -303,12 +308,17 @@ export class UI {
     if (message) this.noticeTimeout = setTimeout(() => { node.hidden = true; }, 3200);
   }
 
-  dialog({ title, subtitle, body, items = [], actions = [] }) {
+  dialog({ title, subtitle, body, items = [], fields = [], actions = [] }) {
     const els = this.elements;
     const opening = !this.isOpen;
     const samePanel = !opening && els['dialog-title'].textContent === title;
     const scrollTop = samePanel ? els['dialog-content'].scrollTop : 0;
-    const activeCommand = samePanel ? document.activeElement?.dataset.dialogCommand : undefined;
+    const activeElement = document.activeElement;
+    const activeCommand = samePanel ? activeElement?.dataset.dialogCommand : undefined;
+    const activeField = samePanel && this.form?.contains(activeElement) ? activeElement : null;
+    const previousFields = samePanel && this.form ? Object.fromEntries(new FormData(this.form)) : {};
+    this.form = fields.length ? this.dialogForm(fields, previousFields) : null;
+    this.submitCommands = new Map();
     if (opening) {
       this.previousFocus = document.activeElement;
       this.resetHeld();
@@ -317,6 +327,7 @@ export class UI {
     text(els['dialog-subtitle'], subtitle);
     const bodyParagraphs = (Array.isArray(body) ? body : [body]).filter(Boolean).map((paragraph) => element('p', null, paragraph));
     const content = [...bodyParagraphs];
+    if (this.form) content.push(this.form);
     if (items.length) {
       const list = element('div', 'dialog-list');
       list.append(...items.map((item) => this.dialogItem(item)));
@@ -327,13 +338,45 @@ export class UI {
     this.layer.hidden = false;
     this.shell.inert = true;
     els['dialog-content'].scrollTop = scrollTop;
-    if (activeCommand) {
+    const replacementField = activeField && this.form?.elements.namedItem(activeField.name);
+    if (replacementField) {
+      replacementField.focus({ preventScroll: true });
+      if (activeField.selectionStart !== null) replacementField.setSelectionRange(activeField.selectionStart, activeField.selectionEnd);
+    } else if (activeCommand) {
       const replacement = Array.from(this.container.querySelectorAll('.dialog-button:not(:disabled)'))
         .find(node => node.dataset.dialogCommand === activeCommand);
       (replacement ?? this.container).focus({ preventScroll: true });
     } else if (!samePanel || !this.container.contains(document.activeElement)) {
       this.container.focus({ preventScroll: true });
     }
+  }
+
+  dialogForm(fields, previousFields) {
+    const form = element('form', 'dialog-form');
+    form.id = 'dialog-form';
+    for (const field of fields) {
+      const label = element('label', 'dialog-field');
+      label.append(element('span', null, field.label));
+      const input = element('input');
+      input.type = field.type ?? 'text';
+      input.name = field.name;
+      input.value = field.value ?? previousFields[field.name] ?? '';
+      input.placeholder = field.placeholder ?? '';
+      input.required = Boolean(field.required);
+      if (Number.isInteger(field.maxLength) && field.maxLength >= 0) input.maxLength = field.maxLength;
+      input.setAttribute('autocapitalize', 'none');
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      label.append(input);
+      form.append(label);
+    }
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const command = this.submitCommands.get(event.submitter)
+        ?? [...this.submitCommands.values()].find(option => !option.disabled);
+      if (command) publish(command.action, command.value, Object.fromEntries(new FormData(form)));
+    });
+    return form;
   }
 
   dialogItem(item) {
@@ -356,12 +399,18 @@ export class UI {
     return row;
   }
 
-  dialogButton({ label, action, value, disabled = false, primary = false }) {
+  dialogButton({ label, action, value, disabled = false, primary = false, submit = false }) {
     const node = element('button', primary ? 'dialog-button primary' : 'dialog-button', label);
-    node.type = 'button';
     node.disabled = disabled;
     node.dataset.dialogCommand = JSON.stringify([action, value]);
-    node.addEventListener('click', () => publish(action, value));
+    if (submit && this.form) {
+      node.type = 'submit';
+      node.setAttribute('form', this.form.id);
+      this.submitCommands.set(node, { action, value, disabled });
+    } else {
+      node.type = 'button';
+      node.addEventListener('click', () => publish(action, value));
+    }
     return node;
   }
 
@@ -375,7 +424,7 @@ export class UI {
 
   keepFocus(event) {
     if (event.key !== 'Tab') return;
-    const focusable = [...this.container.querySelectorAll('button:not(:disabled)')];
+    const focusable = [...this.container.querySelectorAll('button:not(:disabled), input:not(:disabled):not([type=hidden])')];
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     if (event.shiftKey && (document.activeElement === first || document.activeElement === this.container)) {

@@ -57,17 +57,29 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('splitter', 'Belt splitter', 'belt', '#deb785', 32, 'Alternates incoming items between its two output lanes.', {
     h: 2, rate: 0.29, capacity: 1, directional: true, split: true, research: 8,
   }),
+  kit('sorter', 'Material sorter', 'belt', '#9ecdac', 72, 'Sends raw stock through the upper outlet and processed stock through the lower outlet.', {
+    h: 2, rate: 0.22, capacity: 1, directional: true, sort: true,
+  }),
+  kit('cargo_lift', 'Cargo lift', 'belt', '#92a0c4', 124, 'Uses two power units to carry cargo up or down a two-tile shaft.', {
+    h: 2, rate: 0.26, capacity: 1, power: 2, directional: true, vertical: true,
+  }),
   kit('crusher_mk2', 'Roll crusher', 'crusher', '#dba886', 188, 'High-throughput grinding with room for larger batches.', {
     w: 2, rate: 0.51, capacity: 12, power: 2, stage: 'crushed', research: 11,
   }),
   kit('furnace_mk2', 'Induction furnace', 'furnace', '#f3a268', 263, 'Fires crushed stock faster at higher power draw.', {
     w: 2, rate: 0.72, capacity: 12, power: 3, stage: 'fired', research: 15,
   }),
+  kit('refinery', 'Pressure refinery', 'refinery', '#a8b7c8', 380, 'Refines ingots, coke, and selected mineral products into premium stock.', {
+    w: 2, rate: 1.4, capacity: 10, power: 4, stage: 'refined',
+  }),
   kit('warehouse', 'Freight bin', 'crate', '#a49d83', 124, 'A two-tile container that stores up to 100 items.', {
     w: 2, capacity: 100, research: 8,
   }),
   kit('generator_mk2', 'Industrial generator', 'generator', '#edb76b', 235, 'Supplies up to 9 power within twelve tiles.', {
     w: 2, supply: 9, radius: 12, fuelSeconds: 150, capacity: 24, research: 14,
+  }),
+  kit('battery', 'Grid battery', 'battery', '#9fb381', 116, 'Stores spare generator power and backs up nearby machines.', {
+    capacity: 0, supply: 3, radius: 6, chargeRate: 2, chargeCapacity: 64,
   }),
 ].map(definition => [definition.id, definition])));
 
@@ -86,19 +98,35 @@ const firedNames = {
   crystal: 'Refined crystal',
   exotic: 'Purified deep mineral',
 };
+const refinedNames = {
+  coal: 'Graphite concentrate',
+  quartz: 'Optical quartz',
+  crystal: 'Crystal prism',
+  exotic: 'Stabilized mineral',
+};
 const products = Object.create(null);
 for (const material of rawMaterials.values()) {
   const { key, name, color, accent, value } = material;
   const crushed = `crushed_${key}`;
-  const fired = metal.has(key) ? `${key}_ingot` : `fired_${key}`;
+  const isMetal = metal.has(key);
+  const fired = isMetal ? `${key}_ingot` : `fired_${key}`;
+  const metalName = name.replace(/ ore$/, '');
+  const refinedName = isMetal ? `${metalName} billet` : refinedNames[key];
+  const refined = refinedName && `refined_${key}`;
   products[crushed] = Object.freeze({
     key: crushed, name: `Crushed ${name.toLowerCase()}`, color, accent,
-    value: Math.max(value + 1, Math.ceil(value * 1.45)), source: key, next: fired,
+    value: Math.max(value + 1, Math.ceil(value * 1.45)), source: key, next: fired, stage: 'crushed',
   });
   products[fired] = Object.freeze({
-    key: fired, name: metal.has(key) ? `${name.replace(/ ore$/, '')} ingot` : firedNames[key] || `Refined ${name.toLowerCase()}`,
-    color: accent || color, value: Math.max(value + 2, Math.ceil(value * 2.45)), source: key,
+    key: fired, name: isMetal ? `${metalName} ingot` : firedNames[key] || `Fired ${name.toLowerCase()}`,
+    color: accent || color, value: Math.max(value + 2, Math.ceil(value * 2.45)), source: key, next: refined, stage: 'fired',
   });
+  if (refined) {
+    products[refined] = Object.freeze({
+      key: refined, name: refinedName, color: accent || color, accent: '#e9e9c5',
+      value: Math.max(value + 4, Math.ceil(value * 3.65)), source: key, stage: 'refined',
+    });
+  }
 }
 export const RESOURCE_PRODUCTS = Object.freeze(products);
 export const resourceInfo = key => rawMaterials.get(key) || RESOURCE_PRODUCTS[key];
@@ -167,14 +195,15 @@ function supportsInput(build, key) {
   if (build.kind === 'generator') return key === 'coal' || key === 'fired_coal';
   if (!resourceInfo(key)) return false;
   if (build.kind === 'crusher') return rawMaterials.has(key);
-  if (build.kind === 'furnace') return Boolean(RESOURCE_PRODUCTS[key]?.next);
+  const product = RESOURCE_PRODUCTS[key];
+  if (build.kind === 'furnace') return product?.stage === 'crushed';
+  if (build.kind === 'refinery') return product?.stage === 'fired' && Boolean(product.next);
   return build.kind === 'crate' || build.kind === 'belt';
 }
 
 function supportsOutput(build, key) {
   if (build.kind === 'miner') return rawMaterials.has(key);
-  if (build.kind === 'crusher') return Boolean(RESOURCE_PRODUCTS[key]?.next);
-  if (build.kind === 'furnace') return Boolean(RESOURCE_PRODUCTS[key] && !RESOURCE_PRODUCTS[key].next);
+  if (build.stage) return RESOURCE_PRODUCTS[key]?.stage === build.stage;
   return build.kind === 'belt' && Boolean(resourceInfo(key));
 }
 
@@ -200,11 +229,12 @@ export function validateFactorySnapshot(snapshot) {
     }
     const { id, x, y, dir, buffer = [], output = [], progress = 0, fuel = 0, drillDepth = 0, lane = 0 } = saved;
     const axis = build.vertical ? 2 : 1;
+    const fuelLimit = build.chargeCapacity ?? (build.fuelSeconds ?? 0) * 1.8;
     if ((dir !== axis && dir !== -axis) ||
       !validItems(buffer, build.capacity, key => supportsInput(build, key)) ||
       !validItems(output, build.kind === 'belt' ? 1 - buffer.length : build.capacity, key => supportsOutput(build, key)) ||
       !Number.isFinite(progress) || progress < 0 || progress >= 1 ||
-      !Number.isFinite(fuel) || fuel < 0 || fuel > (build.fuelSeconds ?? 0) * 1.8 ||
+      !Number.isFinite(fuel) || fuel < 0 || fuel > fuelLimit ||
       !Number.isInteger(drillDepth) || drillDepth < 0 || drillDepth >= (build.reach ?? 1) ||
       !Number.isInteger(lane) || lane < 0 || lane > (build.split ? 1 : 0)) {
       throw new TypeError('Invalid machine state.');
@@ -269,7 +299,7 @@ function outlet(machine, build, lane) {
   const { x, y, dir } = machine;
   if (build.vertical) return [x, y + (dir === 2 ? -1 : build.h)];
   const side = dir === -1 ? x - 1 : x + build.w;
-  return [side, build.split ? y + lane : y + build.h - 1];
+  return [side, build.split || build.sort ? y + lane : y + build.h - 1];
 }
 
 function inRange(source, target, radius) {
@@ -277,6 +307,33 @@ function inRange(source, target, radius) {
   const b = BUILD[target.id];
   return Math.hypot(source.x + a.w / 2 - target.x - b.w / 2,
     source.y + a.h / 2 - target.y - b.h / 2) <= radius;
+}
+
+function balanceBatteries(batteries, generators, seconds) {
+  for (const { machine, build, left, limit } of batteries) {
+    const draw = limit - left;
+    if (draw > 0) {
+      machine.fuel = Math.max(0, machine.fuel - draw * seconds);
+      machine.status = 'Supplying backup power';
+      machine.active = true;
+      continue;
+    }
+    const chargeRate = Math.min(build.chargeRate, (build.chargeCapacity - machine.fuel) / seconds);
+    if (chargeRate <= 0) continue;
+    const generator = generators.find(supply => supply.left > 0 && inRange(supply.machine, machine, supply.build.radius));
+    if (!generator) continue;
+    const power = Math.min(chargeRate, generator.left);
+    generator.left -= power;
+    machine.fuel = Math.min(build.chargeCapacity, machine.fuel + power * seconds);
+    machine.status = 'Charging';
+    machine.active = true;
+    machine.powered = true;
+  }
+}
+
+function coalReserve(build, material) {
+  if (!material) return 0;
+  return build.fuelSeconds * (material === 'fired_coal' ? 1.8 : 1);
 }
 
 export class Factory {
@@ -427,23 +484,34 @@ export class Factory {
     return buriedMachines.length;
   }
 
-  step(dt, world, canExcavate = unrestricted) {
+  step(dt, world, canExcavate = unrestricted, { efficiency = 1 } = {}) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     const seconds = Math.min(dt, 0.1);
-    const supplies = [];
+    const fuelUse = Number.isFinite(efficiency) ? Math.min(1, Math.max(0.5, efficiency)) : 1;
+    const generators = [];
+    const batteries = [];
     for (const machine of this.objects) {
       const build = BUILD[machine.id];
       machine.active = false;
       machine.powered = !build.power;
+      if (build.kind === 'battery') {
+        const limit = Math.min(build.supply, machine.fuel / seconds);
+        machine.status = machine.fuel > 0 ? 'Charge stored' : 'Needs charge';
+        machine.powered = machine.fuel > 0;
+        batteries.push({ machine, build, limit, left: limit });
+        continue;
+      }
       if (build.kind !== 'generator') continue;
-      const fueled = machine.fuel > 0 || machine.buffer.length > 0;
-      machine.status = fueled ? 'Ready' : 'Needs coal';
-      if (fueled) supplies.push({ machine, build, left: build.supply });
+      const available = machine.fuel + coalReserve(build, machine.buffer[0]);
+      const limit = available > 0 ? Math.min(build.supply, available * build.supply / (seconds * fuelUse)) : 0;
+      machine.status = limit >= 1 ? 'Ready' : 'Needs coal';
+      if (limit > 0) generators.push({ machine, build, limit, left: limit });
     }
+    const supplies = generators.concat(batteries);
 
     for (const machine of this.objects) {
       const build = BUILD[machine.id];
-      if (build.kind === 'generator') continue;
+      if (build.kind === 'generator' || build.kind === 'battery') continue;
       if (build.kind === 'crate') {
         machine.status = machine.buffer.length >= build.capacity ? 'Storage full' : 'Ready';
         continue;
@@ -495,8 +563,10 @@ export class Factory {
     for (const source of this.objects) {
       if (!source.output.length) continue;
       const build = BUILD[source.id];
-      const lanes = build.split ? [source.lane, 1 - source.lane] : [0];
       const key = source.output[0];
+      let lanes = [0];
+      if (build.split) lanes = [source.lane, 1 - source.lane];
+      if (build.sort) lanes = [rawMaterials.has(key) ? 0 : 1];
       for (const lane of lanes) {
         const target = this.at(...outlet(source, build, lane));
         const targetBuild = target && BUILD[target.id];
@@ -513,17 +583,16 @@ export class Factory {
       if (BUILD[source.id].split) source.lane = 1 - lane;
     }
 
-    for (const supply of supplies) {
-      const demand = supply.build.supply - supply.left;
+    balanceBatteries(batteries, generators, seconds);
+    for (const supply of generators) {
+      const demand = supply.limit - supply.left;
       if (!demand) continue;
       const { machine, build } = supply;
-      if (machine.fuel <= 0) {
-        const fuel = machine.buffer.shift();
-        machine.fuel = build.fuelSeconds * (fuel === 'fired_coal' ? 1.8 : 1);
-      }
+      const spent = seconds * demand / build.supply * fuelUse;
+      if (machine.fuel < spent && machine.buffer.length) machine.fuel += coalReserve(build, machine.buffer.shift());
       machine.active = true;
-      machine.status = `${demand}/${build.supply} power`;
-      machine.fuel = Math.max(0, machine.fuel - seconds * demand / build.supply);
+      machine.status = `${Math.round(demand * 10) / 10}/${build.supply} power`;
+      machine.fuel = Math.max(0, machine.fuel - spent);
     }
   }
 

@@ -1,10 +1,11 @@
 import { LIGHTS, SCANNERS, VEHICLES } from './equipment.js';
 import { BUILD, resourceInfo, validateFactorySnapshot } from './industry.js';
+import { TECHNOLOGIES, decodeReadingCode } from './research.js';
 import { PICKS } from './town.js';
 import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isCalendarDate } from './world.js';
 
 export const SAVE_VERSION = 4;
-export const GAME_VERSION = '0.8.0';
+export const GAME_VERSION = '0.9.0';
 export const WORLD_GENERATION_VERSION = 1;
 export const SAVE_FILENAME = 'terraforge-save.json';
 
@@ -246,6 +247,22 @@ function validateGear(source = { light: 'basic', lights: ['basic'], scanner: nul
   };
 }
 
+function validateResearch(source = { points: 0, unlocked: [], redeemed: [] }) {
+  const research = record(source, 'research');
+  const points = count(research.points, 'research points');
+  const unlocked = ownedIds(research.unlocked, TECHNOLOGIES, 'unlocked technologies');
+  if (!Array.isArray(research.redeemed)) invalid('redeemed reading codes');
+  const nonces = new Set();
+  const redeemed = Array.from(research.redeemed, code => {
+    if (typeof code !== 'string') invalid('redeemed reading code');
+    const reading = decodeReadingCode(code);
+    if (!reading.ok || code !== reading.code || nonces.has(reading.nonce)) invalid('redeemed reading code');
+    nonces.add(reading.nonce);
+    return code;
+  });
+  return { points, unlocked, redeemed };
+}
+
 function validateCurrent(input) {
   const core = validateEconomy(input);
   if (typeof input.kitGranted !== 'boolean') invalid('construction kit status');
@@ -264,6 +281,7 @@ function validateCurrent(input) {
     ...validateVehicles(input.vehicles, input.mounted),
     gear: validateGear(input.gear),
     recovery: recoveryCounts(input.recovery),
+    research: validateResearch(input.research),
     stats: {
       ...core.stats,
       placed: count(input.stats.placed, 'construction count'),

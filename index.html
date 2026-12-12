@@ -65,6 +65,7 @@
     <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
     <symbol id="icon-credits" viewBox="0 0 24 24"><path d="m12 2.5 8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3L12 2.5Z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M15 8.5h-3l-2 2v3l2 2h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></symbol>
     <symbol id="icon-trade" viewBox="0 0 24 24"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></symbol>
+    <symbol id="icon-research" viewBox="0 0 24 24"><path d="M5 6h6l1 2 1-2h6v12h-6l-1 2-1-2H5Zm7 2v10m-5-8h2m-2 4h2m6-4h2m-2 4h2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter"/></symbol>
     <symbol id="icon-specimens" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v7l-4 8a2 2 0 0 0 1.8 3h8.4a2 2 0 0 0 1.8-3l-4-8V3m-6 13h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></symbol>
     <symbol id="icon-depth" viewBox="0 0 24 24"><path d="M12 3v15m-4-4 4 4 4-4M5 21h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></symbol>
     <symbol id="icon-journal" viewBox="0 0 24 24"><path d="M5 3h14v18H5Zm3 0v18m3-13h5m-5 4h5m-5 4h3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
@@ -88,6 +89,7 @@
         </div>
         <div class="telemetry" aria-label="World overview">
           <div class="readout"><svg class="glyph readout-icon credit-icon" aria-hidden="true"><use href="#icon-credits"></use></svg><span><span class="readout-label">Credits</span><strong id="hud-credits">0</strong></span></div>
+          <div class="readout research-readout" role="group" aria-label="Research Points" hidden><svg class="glyph readout-icon research-icon" aria-hidden="true"><use href="#icon-research"></use></svg><span><abbr class="readout-label" title="Research Points">RP</abbr><strong id="hud-research">0</strong></span></div>
           <div class="readout"><svg class="glyph readout-icon specimen-icon" aria-hidden="true"><use href="#icon-specimens"></use></svg><span><span class="readout-label">Specimens</span><strong id="hud-samples">0</strong></span></div>
           <div class="readout depth-readout"><svg class="glyph readout-icon" aria-hidden="true"><use href="#icon-depth"></use></svg><span><span class="readout-label">Depth</span><strong id="hud-depth">0 <small>m</small></strong></span></div>
         </div>
