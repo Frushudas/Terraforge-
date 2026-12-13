@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { BUILD } from '../js/industry.js';
 import { createPlayer } from '../js/player.js';
 import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quoteKits, quotePurchase, quoteSale, unitPrice } from '../js/town.js';
 import { MAT, MATERIALS, TILE, World } from '../js/world.js';
@@ -36,6 +37,17 @@ test('construction suppliers charge for real kits and reject unavailable stock',
   assert.equal(pack.ladder, 2);
   assert.equal(quoteKits(supply, 'ladder', 1, 23, pack).ok, false);
   assert.equal(quoteKits(supplier, 'miner', 1, 100, pack).ok, false);
+});
+
+test('Frame & Rail sells every structural kit at its registry price', () => {
+  const supplier = shop('rustwater-hardware');
+  for (const build of Object.values(BUILD).filter(item => item.tile || item.background)) {
+    const order = quoteKits(supplier, build.id, 5, build.cost * 5, {});
+    assert.equal(order.ok, true, build.id);
+    assert.equal(order.item, build);
+    assert.equal(order.inventory[build.id], 5);
+    assert.equal(order.credits, 0);
+  }
 });
 
 test('exchanges quote raw materials, retain other inventory, and pay exact totals', () => {

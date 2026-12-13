@@ -1,4 +1,5 @@
-import { AIR, MAT, MATERIALS, TILE } from './world.js';
+import { AIR, MAT, MATERIALS, TILE, isPlatform } from './world.js';
+import { climbRamp, rampSurface } from './player.js';
 
 export const TOOLS = {
   basic: {
@@ -143,7 +144,7 @@ function moveAxis(vehicle, world, axis, distance) {
     for (let lane = first; lane <= last; lane++) {
       const tx = vertical ? lane : strip;
       const ty = vertical ? strip : lane;
-      const deck = vertical && direction > 0 && world.get(tx, ty) === MAT.PLATFORM;
+      const deck = vertical && direction > 0 && isPlatform(world.get(tx, ty));
       if (world.isSolid(tx, ty) || deck) {
         vehicle[axis] = (strip + Number(direction < 0)) * TILE - edge;
         return true;
@@ -173,7 +174,7 @@ function cuttingFace(vehicle, world, drillDirection) {
       const tx = vertical ? lane : strip;
       const ty = vertical ? strip : lane;
       const materialId = world.get(tx, ty);
-      if (!world.isSolid(tx, ty) && !(vertical && materialId === MAT.PLATFORM)) continue;
+      if (!world.isSolid(tx, ty) && !(vertical && isPlatform(materialId))) continue;
       cells.push({ tx, ty, materialId });
       break;
     }
@@ -260,6 +261,7 @@ function updateChassis(vehicle, model, input, dt, world, hooks) {
   const lastY = vehicle.y;
 
   vehicle.vx = powered ? approach(vehicle.vx, steer * horizontalSpeed, dt * (cutting ? 520 : 780)) : 0;
+  climbRamp(world, vehicle, vehicle.x + vehicle.vx * dt);
   if (moveAxis(vehicle, world, 'x', vehicle.vx * dt)) {
     vehicle.vx = 0;
     const nextX = vehicle.x + vehicle.facing * 3;
@@ -276,7 +278,13 @@ function updateChassis(vehicle, model, input, dt, world, hooks) {
     vehicle.vy = Math.min(430, vehicle.vy + GRAVITY * dt);
   }
   const down = vehicle.vy >= 0;
-  const hit = moveAxis(vehicle, world, 'y', vehicle.vy * dt);
+  const surface = down ? rampSurface(world, vehicle.x, vehicle.width, vehicle.y + vehicle.height, 0,
+    vehicle.vy * dt + (vehicle.grounded ? Math.abs(vehicle.vx) * dt : 0)) : Infinity;
+  let hit = moveAxis(vehicle, world, 'y', vehicle.vy * dt);
+  if (Number.isFinite(surface) && (!hit || surface <= vehicle.y + vehicle.height)) {
+    vehicle.y = surface - vehicle.height;
+    hit = true;
+  }
   vehicle.grounded = hit && down;
   if (hit) vehicle.vy = 0;
 

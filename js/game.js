@@ -1,9 +1,9 @@
 import { AIR, MAT, MATERIALS, TILE, World } from './world.js';
 import { FieldAudio } from './audio.js';
 import { LIGHTS, SCANNERS, VEHICLES, cargoCount, createVehicle, scanWorld, stepVehicle } from './equipment.js';
-import { BUILD, Factory, resourceInfo } from './industry.js';
+import { BUILD, Factory, constructionKitForTile, resourceInfo } from './industry.js';
 import { Infrastructure } from './infrastructure.js';
-import { bodyIsBlocked, clearLine, createPlayer, stepPlayer } from './player.js';
+import { bodyIsBlocked, clearLine, createPlayer, stepPlayer, tileOverlapsBody } from './player.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS } from './power.js';
 import { redeemReading, requiredTechnology, unlockTechnology } from './research.js';
 import { GAME_VERSION, SAVE_VERSION, WORLD_GENERATION_VERSION } from './save.js';
@@ -16,7 +16,6 @@ const RESCUE_COOLDOWN = 180;
 const MAX_PARTICLES = 150;
 const EFFICIENT_FACTORY = Object.freeze({ efficiency: 0.75 });
 const START_KITS = Object.freeze({ ladder: 12, block: 10, platform: 6, lamp: 3, crate: 1 });
-const BUILT_TILES = new Set([MAT.BRICK, MAT.PLATFORM, MAT.LADDER, MAT.LIGHT]);
 const tileAt = value => Math.floor(value / TILE);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const count = value => Number.isSafeInteger(value) ? Math.max(0, value) : 0;
@@ -60,6 +59,7 @@ export class Game {
     this.scanCooldown = 0;
     this.buildMode = false;
     this.removeMode = false;
+    this.replaceMode = false;
     this.buildKit = 'ladder';
     this.buildDir = 1;
     this.credits = count(saved.credits);
@@ -161,6 +161,46 @@ export class Game {
       }
     }
     return closest;
+  }
+
+  get nearbyDoor() {
+    if (this.rig) return null;
+    const doorAt = (x, y) => {
+      const tile = this.world.get(x, y);
+      return tile === MAT.DOOR_CLOSED || tile === MAT.DOOR_OPEN;
+    };
+    const aim = this.target;
+    if (aim && doorAt(aim.tx, aim.ty) && this.canReach(aim.tx, aim.ty, 4)) return aim;
+    const tx = tileAt(this.player.x + this.player.width / 2);
+    const ty = tileAt(this.player.y + this.player.height / 2);
+    for (const x of [tx, tx + this.player.facing, tx - this.player.facing]) {
+      for (const y of [ty, ty + 1, ty - 1]) {
+        if (doorAt(x, y) && this.canReach(x, y, 2)) return { tx: x, ty: y };
+      }
+    }
+    return null;
+  }
+
+  toggleDoor(door) {
+    const { tx, ty } = door;
+    const tile = this.world.get(tx, ty);
+    if (!this.canReach(tx, ty, 4) || (tile !== MAT.DOOR_OPEN && tile !== MAT.DOOR_CLOSED)) return false;
+    const building = tile === MAT.DOOR_OPEN;
+    const next = building ? MAT.DOOR_CLOSED : MAT.DOOR_OPEN;
+    let top = ty;
+    let bottom = ty;
+    while (this.world.get(tx, top - 1) === tile) top--;
+    while (this.world.get(tx, bottom + 1) === tile) bottom++;
+    const bodies = building ? [this.player, ...this.vehicles] : [];
+    for (let y = top; y <= bottom; y++) {
+      if (bodies.some(body => tileOverlapsBody(body, tx, y))) {
+        this.announce('Keep the doorway clear.');
+        return false;
+      }
+    }
+    for (let y = top; y <= bottom; y++) this.world.set(tx, y, next);
+    this.audio.confirm();
+    return true;
   }
 
   get pick() { return PICKS[this.equippedPick]; }
@@ -458,10 +498,11 @@ export class Game {
   }
 
   selectKit(id) {
-    if (this.rig || !kitDefinition(id) || !this.inventory[id]) return false;
+    if (this.rig || !kitDefinition(id)) return false;
     this.buildKit = id;
     this.buildMode = true;
     this.removeMode = false;
+    this.replaceMode = false;
     this.mining = null;
     return true;
   }
@@ -470,33 +511,37 @@ export class Game {
     if (!this.buildMode || !this.target || this.cableMode) return null;
     const { tx, ty } = this.target;
     const build = BUILD[this.buildKit];
-    const object = this.factory.at(tx, ty);
+    const object = !build.background && this.factory.at(tx, ty);
     const footprint = this.removeMode && object ? BUILD[object.id] : build;
     const preview = { tx: this.removeMode && object ? object.x : tx, ty: this.removeMode && object ? object.y : ty,
       targetX: tx, targetY: ty, w: footprint.w, h: footprint.h,
-      id: footprint.id, dir: this.buildDir, removing: this.removeMode, valid: false };
-    if (!this.canReach(tx, ty, 5.5)) return { ...preview, reason: 'Move closer to a clear placement site.' };
+      id: footprint.id, dir: this.buildDir, removing: this.removeMode, replacing: this.replaceMode, valid: false };
+    if (!this.canReach(tx, ty, 5.5, this.constructionSight)) return { ...preview, reason: 'Move closer to a clear placement site.' };
     if (this.removeMode) {
-      const tile = this.world.get(tx, ty);
-      const starterShaft = tile === MAT.LADDER && tx === 2 && ty >= -1 && ty <= 10;
-      const valid = !starterShaft && (Boolean(object) || BUILT_TILES.has(tile));
-      return { ...preview, valid, reason: starterShaft ? 'The shaft ladder is permanent.' : 'No construction here.' };
+      const check = this.factory.removalPreview(tx, ty, this.world, { background: Boolean(build.background) });
+      return { ...preview, valid: check.ok, object: check.object, reason: check.reason };
     }
     for (let dy = 0; dy < build.h; dy++) {
       for (let dx = 0; dx < build.w; dx++) {
         if (shopFootprint(tx + dx, ty + dy)) return { ...preview, reason: 'Keep shop entrances clear.' };
       }
     }
-    const result = this.factory.preview(this.buildKit, tx, ty, this.buildDir, this.world, this.inventory, this.player,
-      (x, y) => !pavedTile(x, y));
+    const result = this.replaceMode
+      ? this.factory.replacementPreview(this.buildKit, tx, ty, this.world, this.inventory, this.player, this.buildDir)
+      : this.factory.preview(this.buildKit, tx, ty, this.buildDir, this.world, this.inventory, this.player,
+        (x, y) => !pavedTile(x, y));
     return { ...preview, valid: result.ok, reason: result.reason, cells: result.cells };
   }
 
-  placeOrRemove() {
+  placeOrRemove(confirmedObject = null) {
     const preview = this.placedPreview;
     if (!preview?.valid) return { ok: false, reason: preview?.reason || 'Aim at a tile to build.' };
     const { targetX, targetY } = preview;
-    const result = this.removeMode ? this.factory.remove(targetX, targetY, this.inventory, this.world)
+    if (preview.object && preview.object !== confirmedObject) {
+      return { ok: false, object: preview.object, reason: 'Confirm removal of this equipment.' };
+    }
+    const result = this.removeMode ? this.factory.remove(targetX, targetY, this.inventory, this.world, { background: Boolean(BUILD[this.buildKit].background) })
+      : this.replaceMode ? this.factory.replaceTile(this.buildKit, targetX, targetY, this.world, this.inventory, this.player, this.buildDir)
       : this.factory.place(this.buildKit, targetX, targetY, this.buildDir, this.world, this.inventory, this.player,
         (x, y) => !pavedTile(x, y));
     if (result.ok) {
@@ -660,12 +705,14 @@ export class Game {
     return preferred ? { tx: preferred.tx, ty: preferred.ty, valid: false } : null;
   }
 
-  canReach(tx, ty, reach = this.pick.reach) {
+  constructionSight = { isSolid: (x, y) => this.world.isSolid(x, y) && !constructionKitForTile(this.world.get(x, y)) };
+
+  canReach(tx, ty, reach = this.pick.reach, sight = this.world) {
     const { x, y, width, height } = this.player;
     const ox = x + width * 0.5;
     const oy = y + height * 0.48;
     return Math.hypot((tx + 0.5) * TILE - ox, (ty + 0.5) * TILE - oy) <= reach * TILE
-      && clearLine(this.world, ox, oy, tx, ty);
+      && clearLine(sight, ox, oy, tx, ty);
   }
 
   dust(tx, ty, material, amount) {

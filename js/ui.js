@@ -48,10 +48,11 @@ export class UI {
       'hud-credits', 'hud-research', 'hud-samples', 'hud-depth', 'hud-location', 'hud-area', 'hud-status', 'hud-tool',
       'hud-seed', 'pause-icon', 'context-hint', 'hint-key', 'hint-text', 'notice', 'hotbar',
       'touch-trade', 'touch-trade-label', 'touch-mine', 'touch-place', 'touch-place-label', 'touch-place-icon',
-      'build-hud', 'build-selection', 'build-instruction', 'build-toggle', 'build-rotate', 'build-remove',
+      'build-hud', 'build-selection', 'build-instruction', 'build-toggle', 'build-rotate', 'build-catalogue',
+      'build-place', 'build-replace', 'build-remove',
       'field-tools', 'scan-action', 'scan-key', 'scan-timer', 'drill-energy', 'drill-energy-value',
       'objective-title', 'objective-description', 'objective-progress', 'progress-track', 'progress-fill',
-      'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-content', 'dialog-actions',
+      'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-categories', 'dialog-content', 'dialog-actions',
       'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
     ].map((id) => [id, document.getElementById(id)]));
     this.researchReadout = this.shell.querySelector('.research-readout');
@@ -198,7 +199,7 @@ export class UI {
       els['pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     }
     this.renderInstruments(state.scanner, state.scanCooldown, state.drillEnergy, paused);
-    this.renderBuild(state.buildMode, state.removeMode, state.buildLabel, state.cableMode, paused);
+    this.renderBuild(state, paused);
     this.renderHint(state.hint, paused ? null : state.nearbyShop);
     if (state.objective) this.renderObjective(state.objective);
     if (state.resources) this.renderResources(state.resources);
@@ -232,14 +233,15 @@ export class UI {
     text(els['scan-timer'], `${seconds}s`);
   }
 
-  renderBuild(buildMode, removeMode, buildLabel, cableMode, paused) {
+  renderBuild({ buildMode, removeMode, replaceMode, buildLabel, cableMode }, paused) {
     const els = this.elements;
     const building = Boolean(buildMode);
-    const removing = building && Boolean(removeMode);
+    const operation = removeMode ? 'remove' : replaceMode ? 'replace' : 'place';
+    const removing = operation === 'remove';
     const wiring = building && !removing && Boolean(cableMode);
-    const changingMode = this.building !== building;
     const showPlace = building && this.controlMode === 'mobile';
-    if (changingMode) {
+    const available = building && !paused;
+    if (this.building !== building) {
       this.building = building;
       if (building) this.resetHeld('mine');
       els['build-toggle'].setAttribute('aria-pressed', building);
@@ -247,18 +249,23 @@ export class UI {
       els['touch-mine'].disabled = building;
       this.shell.dataset.building = building;
     }
-    els['build-hud'].hidden = !building || paused;
-    els['build-rotate'].disabled = !building || removing || paused;
-    els['build-remove'].disabled = !building || paused;
-    if (els['build-remove'].getAttribute('aria-pressed') !== String(removing)) els['build-remove'].setAttribute('aria-pressed', removing);
+    els['build-hud'].hidden = !available;
+    els['build-rotate'].disabled = !available || removing;
+    els['build-catalogue'].disabled = !available;
+    for (const mode of ['place', 'replace', 'remove']) {
+      const button = els[`build-${mode}`];
+      const pressed = String(building && mode === operation);
+      button.disabled = !available;
+      if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
+    }
     els['touch-place'].hidden = !showPlace;
     els['touch-place'].disabled = !showPlace || paused;
     if (!building) return;
+    const label = operation[0].toUpperCase() + operation.slice(1);
     text(els['build-selection'], removing ? 'Removal mode' : buildLabel ?? 'Construction');
-    text(els['build-instruction'], wiring ? 'Drag between power connectors' : showPlace ? 'Tap terrain to aim'
-      : removing ? 'Right-click to remove' : 'Right-click to place');
-    text(els['touch-place-label'], removing ? 'Remove' : 'Place');
-    const placeIcon = removing ? '#icon-remove' : '#icon-place';
+    text(els['build-instruction'], wiring ? 'Drag between power connectors' : showPlace ? `Tap terrain, then ${label}` : `Right-click to ${operation}`);
+    text(els['touch-place-label'], label);
+    const placeIcon = `#icon-${operation}`;
     if (els['touch-place-icon'].getAttribute('href') !== placeIcon) els['touch-place-icon'].setAttribute('href', placeIcon);
   }
 
@@ -365,11 +372,14 @@ export class UI {
     if (message) this.noticeTimeout = setTimeout(() => { node.hidden = true; }, 3200);
   }
 
-  dialog({ title, subtitle, body, items = [], fields = [], actions = [] }) {
+  dialog({ title, subtitle, body, categories = [], items = [], fields = [], actions = [] }) {
     const els = this.elements;
     const opening = !this.isOpen;
     const samePanel = !opening && els['dialog-title'].textContent === title;
-    const scrollTop = samePanel ? els['dialog-content'].scrollTop : 0;
+    const activeCategory = categories.find(category => category.active);
+    const categoryKey = activeCategory ? JSON.stringify([activeCategory.action, activeCategory.value]) : '';
+    const scrollTop = samePanel && this.categoryKey === categoryKey ? els['dialog-content'].scrollTop : 0;
+    this.categoryKey = categoryKey;
     const activeElement = document.activeElement;
     const activeCommand = samePanel ? activeElement?.dataset.dialogCommand : undefined;
     const activeField = samePanel && this.form?.contains(activeElement) ? activeElement : null;
@@ -390,6 +400,12 @@ export class UI {
       list.append(...items.map((item) => this.dialogItem(item)));
       content.push(list);
     }
+    els['dialog-categories'].hidden = !categories.length;
+    els['dialog-categories'].replaceChildren(...categories.map((category) => {
+      const button = this.dialogButton({ ...category, primary: category.active });
+      button.setAttribute('aria-pressed', Boolean(category.active));
+      return button;
+    }));
     els['dialog-content'].replaceChildren(...content);
     els['dialog-actions'].replaceChildren(...actions.map((action) => this.dialogButton(action)));
     this.layer.hidden = false;

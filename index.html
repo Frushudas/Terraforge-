@@ -77,6 +77,7 @@
     <symbol id="icon-battery" viewBox="0 0 24 24"><path d="M3 7h15v10H3Zm15 3h3v4h-3m-12-2h3m2 0h3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-build" viewBox="0 0 24 24"><path d="M4 7h16v13H4Zm4 0V4h8v3m-12 5h16M9 12v3h6v-3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-place" viewBox="0 0 24 24"><path d="M4 4h16v16H4Zm8 4v8m-4-4h8" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="icon-replace" viewBox="0 0 24 24"><path d="M4 13V5h8m0 14h8v-8M7 16h6m-3-3 3 3-3 3m7-11h-6m3-3-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></symbol>
     <symbol id="icon-rotate" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-5 8m5-13v5h-5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-remove" viewBox="0 0 24 24"><path d="M4 7h16m-14 0 1 14h10l1-14m-9 0V4h6v3m-5 4v6m4-6v6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-ore" viewBox="0 0 24 24">
@@ -134,9 +135,16 @@
         <div class="mobile-objective" id="mobile-objective" hidden><span id="mobile-objective-title"></span><strong id="mobile-objective-count"></strong><small id="mobile-objective-description"></small></div>
         <div class="context-hint" id="context-hint" hidden><kbd id="hint-key">W / S</kbd><span id="hint-text"></span></div>
         <div class="build-hud" id="build-hud" aria-label="Construction controls" hidden>
-          <div class="build-hud-info"><strong id="build-selection">Construction</strong><span id="build-instruction"></span></div>
-          <button type="button" class="square-button build-action" id="build-rotate" data-action="rotate" title="Rotate (R)" aria-label="Rotate" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-rotate"></use></svg><span>Rotate</span></button>
-          <button type="button" class="square-button build-action" id="build-remove" data-action="remove" title="Remove (X)" aria-label="Removal mode" aria-pressed="false" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-remove"></use></svg><span>Remove</span></button>
+          <div class="build-hud-header">
+            <div class="build-hud-info"><strong id="build-selection">Construction</strong><span id="build-instruction"></span></div>
+            <button type="button" class="square-button build-action" id="build-rotate" data-action="rotate" title="Rotate (R)" aria-label="Rotate" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-rotate"></use></svg><span>Rotate</span></button>
+            <button type="button" class="square-button build-action" id="build-catalogue" data-action="construction" title="Construction catalogue" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-journal"></use></svg><span>Catalogue</span></button>
+          </div>
+          <div class="build-modes" role="group" aria-label="Build operation">
+            <button type="button" class="square-button build-action" id="build-place" data-action="mode-place" aria-label="Place mode" aria-pressed="false" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-place"></use></svg><span>Place</span></button>
+            <button type="button" class="square-button build-action" id="build-replace" data-action="mode-replace" aria-label="Replace mode" aria-pressed="false" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-replace"></use></svg><span>Replace</span></button>
+            <button type="button" class="square-button build-action" id="build-remove" data-action="mode-remove" title="Remove (X)" aria-label="Remove mode" aria-pressed="false" disabled><svg class="glyph" aria-hidden="true"><use href="#icon-remove"></use></svg><span>Remove</span></button>
+          </div>
         </div>
         <div class="field-tools" id="field-tools" hidden>
           <div class="field-battery" id="drill-energy" role="meter" aria-label="Drill battery" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><svg class="glyph" aria-hidden="true"><use href="#icon-battery"></use></svg><strong id="drill-energy-value"></strong></div>
@@ -207,6 +215,7 @@
         <div><p id="dialog-subtitle"></p><h2 id="dialog-title"></h2></div>
         <button type="button" class="square-button" data-action="close" aria-label="Close"><svg class="glyph" aria-hidden="true"><use href="#icon-close"></use></svg></button>
       </header>
+      <div class="dialog-categories" id="dialog-categories" role="group" aria-label="Catalogue categories" hidden></div>
       <div class="dialog-content" id="dialog-content"></div>
       <footer class="dialog-actions" id="dialog-actions"></footer>
     </section>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cargoCount, createVehicle, scanWorld, stepVehicle, VEHICLES } from '../js/equipment.js';
+import { createPlayer, stepPlayer } from '../js/player.js';
 import { AIR, MAT, MATERIALS, TILE } from '../js/world.js';
 
 function terrain(base) {
@@ -16,6 +17,30 @@ function terrain(base) {
 }
 
 const frame = 1 / 60;
+
+test('a miner and a mining rig can drive over mirrored ramps without jumps', () => {
+  const world = terrain((x, y) => {
+    if (y >= 0 || (y === -1 && x >= 2 && x <= 6)) return MAT.STONE_BLOCK;
+    if (y === -1 && x === 1) return MAT.RAMP_RIGHT;
+    if (y === -1 && x === 7) return MAT.RAMP_LEFT;
+    return AIR;
+  });
+  const run = (body, move) => {
+    let highest = 0;
+    for (let i = 0; i < 220; i++) {
+      const before = body.y;
+      move(world, body);
+      highest = Math.min(highest, body.y + body.height);
+      assert.ok(Math.abs(body.y - before) < 3, 'ramp movement stays smooth');
+      assertVehicleClear(body, world);
+    }
+    assert.ok(body.x > 8 * TILE);
+    assert.equal(highest, -TILE);
+    assert.equal(body.y + body.height, 0);
+  };
+  run(createPlayer({ x: -8, y: -34 }), (surface, body) => stepPlayer(surface, body, { x: 1, y: 0 }, frame));
+  run(createVehicle('mini', -27, -VEHICLES.mini.height), (surface, body) => stepVehicle(body, { x: 1 }, frame, surface));
+});
 
 function assertVehicleClear(vehicle, world) {
   const left = Math.floor((vehicle.x + 0.05) / TILE);

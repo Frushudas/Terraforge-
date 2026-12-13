@@ -36,9 +36,30 @@ export const MAT = Object.freeze({
   GNEISS: 23,
   SLATE: 24,
   MANTLE_ROCK: 25,
+  STONE_BLOCK: 26,
+  CONCRETE_BLOCK: 27,
+  STEEL_BLOCK: 28,
+  GLASS_BLOCK: 29,
+  WOOD_PLATFORM: 30,
+  STONE_PLATFORM: 31,
+  STEEL_CATWALK: 32,
+  REINFORCED_WALL: 33,
+  INDUSTRIAL_FLOOR: 34,
+  SUPPORT_BEAM: 35,
+  RAMP_RIGHT: 36,
+  RAMP_LEFT: 37,
+  DOOR_CLOSED: 38,
+  DOOR_OPEN: 39,
+  BACKGROUND_WALL: 40,
 });
 
 export const AIR = MAT.AIR;
+
+const PLATFORM_TILES = new Set([MAT.PLATFORM, MAT.WOOD_PLATFORM, MAT.STONE_PLATFORM, MAT.STEEL_CATWALK]);
+
+export function isPlatform(tile) {
+  return PLATFORM_TILES.has(tile);
+}
 
 function material(id, key, name, color, accent, hardness, time, value, description, solid = true) {
   return Object.freeze({
@@ -74,6 +95,21 @@ export const MATERIALS = Object.freeze([
   material(MAT.GNEISS, 'gneiss', 'Gneiss', '#494357', '#86788d', 5, 1.86, 9, 'Metamorphic rock with pale banding'),
   material(MAT.SLATE, 'slate', 'Pressure slate', '#3b4156', '#687e92', 6, 2.03, 12, 'Compressed rock from the deep pressure zone'),
   material(MAT.MANTLE_ROCK, 'mantle_rock', 'Mantle rock', '#403348', '#815f78', 7, 2.28, 16, 'Dense rock near the world floor'),
+  material(MAT.STONE_BLOCK, 'stone_block', 'Stone block', '#62656c', '#9d9a8b', 2, 0.72, 0, 'A solid masonry block'),
+  material(MAT.CONCRETE_BLOCK, 'concrete_block', 'Concrete block', '#787775', '#b1aea2', 3, 0.88, 0, 'A cast structural block'),
+  material(MAT.STEEL_BLOCK, 'steel_block', 'Steel block', '#516675', '#a2b3bf', 4, 1.17, 0, 'A solid steel panel'),
+  material(MAT.GLASS_BLOCK, 'glass_block', 'Glass block', '#527b87', '#b1d6db', 2, 0.48, 0, 'A transparent block that stops movement'),
+  material(MAT.WOOD_PLATFORM, 'wood_platform', 'Wood platform', '#885e40', '#c19c6e', 1, 0.36, 0, 'A one-way timber platform', false),
+  material(MAT.STONE_PLATFORM, 'stone_platform', 'Stone platform', '#5f646c', '#a0a4a8', 2, 0.51, 0, 'A one-way stone platform', false),
+  material(MAT.STEEL_CATWALK, 'steel_catwalk', 'Steel catwalk', '#647781', '#a5b8bf', 3, 0.63, 0, 'A one-way steel walkway', false),
+  material(MAT.REINFORCED_WALL, 'reinforced_wall', 'Reinforced wall', '#5c676c', '#b2ad91', 4, 1.2, 0, 'A solid reinforced construction wall'),
+  material(MAT.INDUSTRIAL_FLOOR, 'industrial_floor', 'Industrial floor', '#535c62', '#c3a16a', 3, 0.9, 0, 'A solid factory floor'),
+  material(MAT.SUPPORT_BEAM, 'support_beam', 'Support beam', '#62717a', '#b1a68d', 3, 0.66, 0, 'A passable support frame', false),
+  material(MAT.RAMP_RIGHT, 'ramp_right', 'Right ramp', '#5b696e', '#a8b7b3', 3, 0.78, 0, 'A ramp that rises toward the right', false),
+  material(MAT.RAMP_LEFT, 'ramp_left', 'Left ramp', '#5b696e', '#a8b7b3', 3, 0.78, 0, 'A ramp that rises toward the left', false),
+  material(MAT.DOOR_CLOSED, 'door_closed', 'Closed door', '#596b70', '#a8ad97', 3, 0.74, 0, 'A closed industrial door'),
+  material(MAT.DOOR_OPEN, 'door_open', 'Open door', '#596b70', '#a8ad97', 3, 0.74, 0, 'A passable industrial doorway', false),
+  material(MAT.BACKGROUND_WALL, 'background_wall', 'Background wall', '#394451', '#64717b', 1, 0.32, 0, 'A wall behind the walkable foreground', false),
 ]);
 
 const VEINS = [
@@ -138,8 +174,8 @@ function validPosition(x, y) {
     x < WORLD_HALF_WIDTH && y < WORLD_DEPTH;
 }
 
-function editableMaterial(id) {
-  return Number.isInteger(id) && MATERIALS[id] !== undefined && id !== MAT.BEDROCK;
+export function isForegroundEdit(id) {
+  return Number.isInteger(id) && MATERIALS[id] !== undefined && id !== MAT.BEDROCK && id !== MAT.BACKGROUND_WALL;
 }
 
 function undergroundTile(seed, stableSeed, x, depth) {
@@ -283,7 +319,8 @@ export class World {
     this.nextEarthquakeAt = isCalendarDate(state.nextEarthquakeAt) && state.nextEarthquakeAt > (this.lastEarthquakeAt ?? 0)
       ? state.nextEarthquakeAt
       : this.scheduleEarthquakeAfter(calendarStart);
-    this.edits = loadChunkMap(state.edits, editableMaterial);
+    this.edits = loadChunkMap(state.edits, isForegroundEdit);
+    this.background = loadChunkMap(state.background, id => id === MAT.BACKGROUND_WALL);
     this.reinforced = loadChunkMap(state.reinforced, (tier, x, y) =>
       Number.isInteger(tier) && tier <= 5 && this.reinforcementTier(x, y) <= tier);
     this.chunks = new Map();
@@ -350,7 +387,7 @@ export class World {
   }
 
   set(x, y, id) {
-    if (!validPosition(x, y) || !editableMaterial(id)) return false;
+    if (!validPosition(x, y) || !isForegroundEdit(id)) return false;
     const { key, cx, cy, index } = chunkPosition(x, y);
     const base = this.baseChunk(key, cx, cy)[index];
     let entries = this.edits.get(key);
@@ -361,6 +398,29 @@ export class World {
       if (!entries) {
         entries = new Map();
         this.edits.set(key, entries);
+      }
+      entries.set(index, id);
+    }
+    return true;
+  }
+
+  getBackground(x, y) {
+    if (!this.background.size || !validPosition(x, y)) return AIR;
+    const { key, index } = chunkPosition(x, y);
+    return this.background.get(key)?.get(index) ?? AIR;
+  }
+
+  setBackground(x, y, id) {
+    if (!validPosition(x, y) || (id !== MAT.BACKGROUND_WALL && id !== AIR)) return false;
+    const { key, index } = chunkPosition(x, y);
+    let entries = this.background.get(key);
+    if (id === AIR) {
+      entries?.delete(index);
+      if (entries?.size === 0) this.background.delete(key);
+    } else {
+      if (!entries) {
+        entries = new Map();
+        this.background.set(key, entries);
       }
       entries.set(index, id);
     }
@@ -405,6 +465,19 @@ export class World {
     return isCalendarDate(date) ? date : null;
   }
 
+  #clearUnprotectedLayer(layer) {
+    for (const [key, entries] of layer) {
+      const [cx, cy] = key.split(',').map(Number);
+      const protectedEntries = this.reinforced.get(key);
+      for (const index of entries.keys()) {
+        const x = cx * CHUNK_SIZE + index % CHUNK_SIZE;
+        const y = cy * CHUNK_SIZE + Math.floor(index / CHUNK_SIZE);
+        if (!protectedEntries?.has(index) && !this.isSurfaceProtected(x, y)) entries.delete(index);
+      }
+      if (!entries.size) layer.delete(key);
+    }
+  }
+
   quake(now = Date.now()) {
     const generation = this.generation + 1;
     if (!isCalendarDate(now) || now <= (this.lastEarthquakeAt ?? -1) || !Number.isSafeInteger(generation)) return null;
@@ -416,16 +489,8 @@ export class World {
     this.lastChunkKey = undefined;
     this.lastChunk = undefined;
 
-    for (const [key, entries] of this.edits) {
-      const [cx, cy] = key.split(',').map(Number);
-      const protectedEntries = this.reinforced.get(key);
-      for (const index of entries.keys()) {
-        const x = cx * CHUNK_SIZE + index % CHUNK_SIZE;
-        const y = cy * CHUNK_SIZE + Math.floor(index / CHUNK_SIZE);
-        if (!protectedEntries?.has(index) && !this.isSurfaceProtected(x, y)) entries.delete(index);
-      }
-      if (!entries.size) this.edits.delete(key);
-    }
+    this.#clearUnprotectedLayer(this.edits);
+    this.#clearUnprotectedLayer(this.background);
 
     const event = earthquakeEvent(now, generation);
     this.events.push(event);
@@ -453,6 +518,7 @@ export class World {
       events: this.events.map(event => ({ ...event })),
       edits: snapshotMap(this.edits),
       reinforced: snapshotMap(this.reinforced),
+      ...(this.background.size ? { background: snapshotMap(this.background) } : {}),
     };
   }
 }

@@ -7,6 +7,22 @@ import { TECHNOLOGIES, makeReadingCode, requiredTechnology } from '../js/researc
 import { MAT, TILE, World } from '../js/world.js';
 
 const idle = { x: 0, y: 0, mine: false, run: false };
+
+test('stacked door panels open together and do not close through the miner', () => {
+  const game = new Game({ player: { x: 100, y: -34 }, inventory: { door: 2 } });
+  assert.ok(game.factory.place('door', 5, -1, 1, game.world, game.inventory).ok);
+  assert.ok(game.factory.place('door', 5, -2, 1, game.world, game.inventory).ok);
+  game.setTarget(132, -12);
+  assert.ok(game.toggleDoor(game.nearbyDoor));
+  assert.equal(game.world.isSolid(5, -1), false);
+  assert.equal(game.world.isSolid(5, -2), false);
+  game.player.x = 125;
+  assert.equal(game.toggleDoor(game.nearbyDoor), false);
+  assert.equal(game.world.get(5, -1), MAT.DOOR_OPEN);
+  game.player.x = 100;
+  assert.ok(game.toggleDoor(game.nearbyDoor));
+  assert.equal(game.world.get(5, -2), MAT.DOOR_CLOSED);
+});
 function advance(game, frames, input = idle) {
   for (let frame = 0; frame < frames; frame++) game.update(1 / 120, input);
 }

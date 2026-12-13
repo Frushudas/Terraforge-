@@ -7,6 +7,7 @@ import { RESEARCH_BRANCHES, TECHNOLOGIES, requiredTechnology } from './research.
 import { SaveStore } from './save.js';
 import { PICKS, quoteSale, unitPrice } from './town.js';
 import { UI } from './ui.js';
+import { TILE } from './world.js';
 
 const STEP = 1 / 120;
 const AUTOSAVE_INTERVAL = 6_000;
@@ -19,7 +20,7 @@ const ui = new UI();
 const renderer = new Renderer(ui.canvas);
 const store = new SaveStore();
 const keys = new Set();
-const targetPointer = { x: 0, y: 0, known: false, anchored: false, touch: null, mouse: null, cable: null };
+const targetPointer = { x: 0, y: 0, known: false, anchored: false, touch: null, mouse: null, cable: null, brush: null };
 const importer = document.createElement('input');
 importer.type = 'file';
 importer.accept = '.json,application/json';
@@ -46,6 +47,8 @@ let researchFeedback = '';
 let redeemInput = '';
 let catalogueFilter = 'Tools';
 let researchFilter = 'mining';
+let constructionFilter = 'Blocks';
+let pendingRemoval = null;
 let interactingMachine = null;
 let interactingRig = null;
 let lastActivity = performance.now();
@@ -54,12 +57,14 @@ let releaseWaiting = false;
 const UPDATE_NOTICE = 'Update ready. Save, close Terraforge, then reopen it.';
 
 function clearInput() {
+  if (targetPointer.brush?.changed) void saveField(true);
   keys.clear();
   jumpHeld = false;
   jumpQueued = false;
   targetPointer.mouse = null;
   targetPointer.touch = null;
   targetPointer.cable = null;
+  targetPointer.brush = null;
   if (game) game.infrastructure.drag = null;
   ui.resetHeld();
 }
@@ -96,6 +101,7 @@ function renderHUD() {
     selected: slots.findIndex(slot => slot.id === (game.buildMode ? game.buildKit : game.equippedPick)),
     buildMode: game.buildMode,
     removeMode: game.removeMode,
+    replaceMode: game.replaceMode,
     buildLabel: kitDefinition(game.buildKit).name,
     cableMode: game.cableMode,
     scanner: SCANNERS[game.gear.scanner]?.name,
@@ -104,7 +110,8 @@ function renderHUD() {
     nearbyShop: game.transit ? { name: 'Lift in transit', actionLabel: 'Stop' }
       : shop ? { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : shop.research ? 'Research' : 'Shop' }
         : machine && (!rig || LIFTS[machine.id] || CHARGERS[machine.id]) ? { name: BUILD[machine.id].name, actionLabel: 'Use' }
-          : rig ? { name: VEHICLES[rig.id].name, actionLabel: game.rig ? 'Exit' : 'Rig' } : null,
+          : rig ? { name: VEHICLES[rig.id].name, actionLabel: game.rig ? 'Exit' : 'Rig' }
+            : game.nearbyDoor ? { name: 'Door', actionLabel: 'Use' } : null,
     controls: game.settings.controls,
     status: saveState,
     paused: Boolean(panel),
@@ -181,7 +188,10 @@ function worksiteRow(kit) {
     if (kit.kind === 'generator') stats.push(`${kit.supply} power. Load coal and wire your machines.`);
     if (kit.kind === 'battery') stats.push('Wire to a generator to store surplus power.');
     if (['crusher', 'furnace', 'refinery', 'crate'].includes(kit.kind)) stats.push('Load using Interact or connect a conveyor.');
-    if (kit.tile) stats.push('Place in an open tile.');
+    if (kit.background) stats.push('Place behind foreground tiles.');
+    else if (kit.kind === 'door') stats.push('Stack two panels for a doorway. Press Interact to open.');
+    else if (kit.kind === 'ramp') stats.push('Rotate to change slope direction.');
+    else if (kit.tile) stats.push('Place in an open tile.');
     if (kit.directional || kit.kind === 'belt') stats.push('Rotate toward the next machine.');
   }
   const icon = cable ? 'cable' : charger ? 'battery' : lift ? 'lift' : kit.kind;
@@ -344,7 +354,7 @@ function researchSpec() {
 }
 
 function catalogueSpec() {
-  const machine = kit => !kit.tile && !kit.tier;
+  const machine = kit => !kit.tile && !kit.tier && !kit.background;
   const groups = {
     Tools: Object.values(PICKS).map(item => ['pick', item]),
     Rigs: Object.values(VEHICLES).map(item => ['vehicle', item]),
@@ -396,11 +406,23 @@ function batteryEntries(rig = null) {
   });
 }
 
+const constructionCategories = {
+  Blocks: ['block', 'wall', 'beam', 'door'],
+  Platforms: ['platform', 'floor'],
+  Transportation: ['belt', 'lift', 'cargo_lift', 'ladder', 'ramp', 'sorter'],
+  Utilities: ['lamp', 'generator', 'charger', 'battery', 'reinforcement', 'cable'],
+  Machinery: [],
+};
+
 function constructionItems() {
-  return game.kits().map(kit => {
+  return [...Object.values(BUILD), ...Object.values(CABLES)].filter(kit => {
+    const category = Object.keys(constructionCategories).find(name => constructionCategories[name].includes(kit.kind ?? 'cable'));
+    return (category ?? 'Machinery') === constructionFilter;
+  }).map(kit => {
     const row = worksiteRow(kit);
     const licence = requiredTechnology('build', kit.id);
-    return { ...row, meta: `×${game.inventory[kit.id]}`,
+    const amount = game.inventory[kit.id] ?? 0;
+    return { ...row, meta: amount ? `×${amount} in pack` : game.lockedTechnology('build', kit.id) ? 'Research locked' : 'Not in pack',
       description: `${row.description} · ${kit.cost} Credits${licence ? ` · ${licence.name} · ${licence.cost} RP` : ''}`,
       actions: [button('Select', 'select-kit', { value: kit.id, disabled: Boolean(game.rig) })] };
   });
@@ -413,7 +435,15 @@ function panelSpec(kind) {
   if (kind === 'catalogue') return catalogueSpec();
   if (kind === 'construction') return {
     title: 'Construction', subtitle: 'Build from your pack',
+    categories: Object.keys(constructionCategories).map(name => ({
+      label: name, action: 'construction-filter', value: name, active: name === constructionFilter,
+    })),
     items: constructionItems(), actions: [button('Upgrade Catalogue', 'catalogue'), done('Back to world')],
+  };
+  if (kind === 'remove-equipment') return {
+    title: `Remove ${BUILD[pendingRemoval.object.id].name}?`,
+    body: 'Connections will detach. Empty stored resources before removing equipment.',
+    actions: [button('Remove', 'confirm-remove', { primary: true }), done('Cancel')],
   };
   if (kind === 'redeem') return {
     title: 'Redeem Code', subtitle: `${game.research.points} Research Points`,
@@ -548,6 +578,7 @@ function closePanel() {
   redeemInput = '';
   interactingMachine = null;
   interactingRig = null;
+  pendingRemoval = null;
   idlePaused = false;
   lastActivity = performance.now();
   clearInput();
@@ -597,6 +628,12 @@ function interact() {
     interactingRig = game.nearbyRig;
     shopFeedback = '';
     openPanel('rig');
+    return true;
+  }
+  const door = game.nearbyDoor;
+  if (door && game.toggleDoor(door)) {
+    void saveField(true);
+    dirtyFrame = true;
     return true;
   }
   if (!machine) return false;
@@ -653,12 +690,14 @@ function buildAction(command) {
   if (command === 'build') {
     game.buildMode = !game.buildMode;
     game.removeMode = false;
+    game.replaceMode = false;
     game.mining = null;
     clearInput();
   } else if (command === 'rotate' && game.buildMode) {
     game.buildDir *= -1;
-  } else if (command === 'remove' && game.buildMode) {
-    game.removeMode = !game.removeMode;
+  } else if (['remove', 'replace', 'mode-place', 'mode-replace', 'mode-remove'].includes(command) && game.buildMode) {
+    game.removeMode = command === 'mode-remove' || (command === 'remove' && !game.removeMode);
+    game.replaceMode = !game.cableMode && (command === 'mode-replace' || (command === 'replace' && !game.replaceMode));
   } else if (command === 'place' && game.buildMode) {
     let result;
     if (game.cableMode) {
@@ -666,7 +705,14 @@ function buildAction(command) {
         game.infrastructure.aimCable(game);
         result = game.infrastructure.endCable(game);
       } else result = game.infrastructure.beginCable(game);
-    } else result = game.placeOrRemove();
+    } else {
+      result = game.placeOrRemove();
+      if (result.object && !result.ok) {
+        pendingRemoval = { object: result.object, target: { ...game.target } };
+        openPanel('remove-equipment');
+        return;
+      }
+    }
     if (result.ok) void saveField(true);
     else game.announce(result.reason);
   }
@@ -742,6 +788,18 @@ async function action({ detail: { action: command, value, fields } }) {
     openPanel(command);
   }
   if (command === 'construction') openPanel('construction');
+  if (command === 'construction-filter' && panel === 'construction' && Object.hasOwn(constructionCategories, value)) {
+    constructionFilter = value;
+    ui.dialog(panelSpec(panel));
+  }
+  if (command === 'confirm-remove' && panel === 'remove-equipment' && pendingRemoval) {
+    const { object, target } = pendingRemoval;
+    closePanel();
+    game.target = target;
+    const result = game.placeOrRemove(object);
+    if (result.ok) void saveField(true);
+    else game.announce(result.reason);
+  }
   if (command === 'research-filter' && panel === 'research' && Object.hasOwn(RESEARCH_BRANCHES, value)) {
     researchFilter = value;
     ui.dialog(researchSpec());
@@ -807,7 +865,7 @@ async function action({ detail: { action: command, value, fields } }) {
     ui.canvas.focus({ preventScroll: true });
     game.audio.unlock();
   }
-  if (['build', 'rotate', 'remove', 'place'].includes(command)) buildAction(command);
+  if (['build', 'rotate', 'remove', 'place', 'mode-place', 'mode-replace', 'mode-remove'].includes(command)) buildAction(command);
   if (command === 'select-kit' && (panel === 'inventory' || panel === 'construction') && game.selectKit(value)) closePanel();
   if (command === 'equip-pick' && (panel === 'inventory' || panel === 'shop')) equip(value);
   if (command === 'buy-pick' && panel === 'shop') {
@@ -929,8 +987,8 @@ function keyDown(event) {
     if (!event.repeat) scan();
     return;
   }
-  if (code === 'KeyB' || code === 'KeyR' || code === 'KeyX') {
-    if (!event.repeat) buildAction({ KeyB: 'build', KeyR: 'rotate', KeyX: 'remove' }[code]);
+  if (['KeyB', 'KeyR', 'KeyX', 'KeyV'].includes(code)) {
+    if (!event.repeat) buildAction({ KeyB: 'build', KeyR: 'rotate', KeyX: 'remove', KeyV: 'replace' }[code]);
     event.preventDefault();
     return;
   }
@@ -959,6 +1017,32 @@ function syncTarget() {
   game.setTarget(game.camera.x + targetPointer.x, game.camera.y + targetPointer.y);
 }
 
+function paintTo(brush) {
+  const end = game.target;
+  if (!end || (brush.x === end.tx && brush.y === end.ty)) return;
+  const dx = Math.abs(end.tx - brush.x);
+  const dy = -Math.abs(end.ty - brush.y);
+  // Only process a short sweep when the pointer leaves the viewport or a frame is skipped.
+  if (dx - dy > 40) {
+    brush.x = end.tx;
+    brush.y = end.ty;
+    return;
+  }
+  const sx = Math.sign(end.tx - brush.x);
+  const sy = Math.sign(end.ty - brush.y);
+  let error = dx + dy;
+  while (true) {
+    game.setTarget((brush.x + .5) * TILE, (brush.y + .5) * TILE);
+    if (game.placeOrRemove().ok) brush.changed = true;
+    if (brush.x === end.tx && brush.y === end.ty) break;
+    const twice = 2 * error;
+    if (twice >= dy) { error += dy; brush.x += sx; }
+    if (twice <= dx) { error += dx; brush.y += sy; }
+  }
+  game.target = end;
+  dirtyFrame = true;
+}
+
 function pointerDown(event) {
   if (!game || panel) return;
   if (game.cableMode && (event.button === 0 || event.button === 2)) {
@@ -975,16 +1059,31 @@ function pointerDown(event) {
     try { ui.canvas.setPointerCapture(event.pointerId); } catch { /* The pointer may already have ended. */ }
     return;
   }
-  if (game.buildMode && event.button === 2) {
+  const touch = event.pointerType === 'touch';
+  if (game.buildMode && (event.button === 2 || (touch && event.button === 0))) {
+    if (targetPointer.brush) return;
     event.preventDefault();
     pointAt(event);
     syncTarget();
-    buildAction('place');
+    if (!game.target) return;
+    const brush = { id: event.pointerId, x: game.target.tx, y: game.target.ty, changed: false };
+    if (!touch) {
+      const result = game.placeOrRemove();
+      if (result.object && !result.ok) {
+        buildAction('place');
+        return;
+      }
+      if (!result.ok) game.announce(result.reason);
+      brush.changed = result.ok;
+    }
+    targetPointer.brush = brush;
+    game.audio.unlock();
+    try { ui.canvas.setPointerCapture(event.pointerId); } catch { /* The pointer may already have ended. */ }
+    dirtyFrame = true;
     return;
   }
   if (event.button > 0) return;
   event.preventDefault();
-  const touch = event.pointerType === 'touch';
   if (touch && targetPointer.touch !== null) return;
   pointAt(event);
   const shop = game.nearbyShop;
@@ -1007,6 +1106,12 @@ function pointerMove(event) {
     game.infrastructure.aimCable(game);
     return;
   }
+  if (targetPointer.brush?.id === event.pointerId) {
+    pointAt(event);
+    syncTarget();
+    paintTo(targetPointer.brush);
+    return;
+  }
   if (event.pointerType === 'touch' && targetPointer.touch !== event.pointerId) return;
   pointAt(event);
 }
@@ -1026,6 +1131,19 @@ function endPointer(event) {
       renderHUD();
       dirtyFrame = true;
     } else if (game) game.infrastructure.drag = null;
+    return;
+  }
+  if (targetPointer.brush?.id === event.pointerId) {
+    const brush = targetPointer.brush;
+    targetPointer.brush = null;
+    if (event.type === 'pointerup') {
+      pointAt(event);
+      syncTarget();
+      paintTo(brush);
+    }
+    if (event.pointerType === 'touch') targetPointer.anchored = true;
+    if (brush.changed) void saveField(true);
+    renderHUD();
     return;
   }
   if (targetPointer.touch === event.pointerId) {
@@ -1064,7 +1182,7 @@ document.addEventListener('pointerdown', event => {
 ui.canvas.addEventListener('pointerdown', pointerDown);
 ui.canvas.addEventListener('pointermove', pointerMove);
 ui.canvas.addEventListener('pointerleave', event => {
-  if (event.pointerType === 'touch' || targetPointer.mouse !== null || targetPointer.cable !== null) return;
+  if (event.pointerType === 'touch' || targetPointer.mouse !== null || targetPointer.cable !== null || targetPointer.brush) return;
   targetPointer.known = false;
   if (game) game.setTarget(NaN, NaN);
 });

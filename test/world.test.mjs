@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AIR, CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, WORLD_DEPTH, World } from '../js/world.js';
+import { AIR, CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, WORLD_DEPTH, World, isPlatform } from '../js/world.js';
 
 const START = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -164,4 +164,63 @@ test('reinforcement also respects the local 25 percent cutoff in hills and resto
   assert.equal(restored.get(x, y), MAT.LADDER);
   restored.tickCalendar(restored.nextEarthquakeAt);
   assert.notEqual(restored.get(x, y), MAT.LADDER);
+});
+
+test('construction tiles preserve prior IDs and separate solids, platforms and passable pieces', () => {
+  const world = new World('TF-0248', {}, START);
+  assert.equal(MAT.MANTLE_ROCK, 25);
+  assert.equal(MAT.STONE_BLOCK, 26);
+  const solids = [MAT.STONE_BLOCK, MAT.CONCRETE_BLOCK, MAT.STEEL_BLOCK, MAT.GLASS_BLOCK,
+    MAT.REINFORCED_WALL, MAT.INDUSTRIAL_FLOOR, MAT.DOOR_CLOSED];
+  const platforms = [MAT.PLATFORM, MAT.WOOD_PLATFORM, MAT.STONE_PLATFORM, MAT.STEEL_CATWALK];
+  const passable = [MAT.SUPPORT_BEAM, MAT.RAMP_RIGHT, MAT.RAMP_LEFT, MAT.DOOR_OPEN];
+  for (const [ids, solid, platform] of [[solids, true, false], [platforms, false, true], [passable, false, false]]) {
+    for (const id of ids) {
+      assert.equal(world.set(-33, -2, id), true);
+      assert.equal(world.isSolid(-33, -2), solid);
+      assert.equal(isPlatform(id), platform);
+      assert.equal(MATERIALS[id].resource, null);
+    }
+  }
+  assert.equal(world.get(-33, -2), MAT.DOOR_OPEN);
+  const restored = new World('unused', JSON.parse(JSON.stringify(world.snapshot())), START);
+  assert.equal(restored.get(-33, -2), MAT.DOOR_OPEN);
+});
+
+test('background wall edits share cells with foreground tiles without affecting collisions', () => {
+  const world = new World('TF-0248', {}, START);
+  assert.equal('background' in world.snapshot(), false);
+  assert.equal(world.set(5, -2, MAT.BACKGROUND_WALL), false);
+  assert.equal(world.setBackground(5, -2, MAT.STONE_BLOCK), false);
+  assert.equal(world.setBackground(5, WORLD_DEPTH, MAT.BACKGROUND_WALL), false);
+  assert.equal(world.setBackground(5, -2, MAT.BACKGROUND_WALL), true);
+  assert.equal(world.get(5, -2), AIR);
+  assert.equal(world.isSolid(5, -2), false);
+  assert.equal(world.set(5, -2, MAT.STEEL_BLOCK), true);
+  assert.equal(world.isSolid(5, -2), true);
+
+  const restored = new World('unused', JSON.parse(JSON.stringify(world.snapshot())), START);
+  assert.equal(restored.get(5, -2), MAT.STEEL_BLOCK);
+  assert.equal(restored.getBackground(5, -2), MAT.BACKGROUND_WALL);
+  assert.equal(restored.setBackground(5, -2, AIR), true);
+  assert.equal(restored.getBackground(5, -2), AIR);
+  assert.equal(restored.get(5, -2), MAT.STEEL_BLOCK);
+  assert.equal('background' in restored.snapshot(), false);
+});
+
+test('earthquakes clear exposed background walls and preserve genuinely protected layers', () => {
+  const world = new World('TF-0248', {}, START);
+  for (const [x, y] of [[3, -1], [4, 15], [6, 15]]) {
+    assert.equal(world.setBackground(x, y, MAT.BACKGROUND_WALL), true);
+    assert.equal(world.set(x, y, MAT.REINFORCED_WALL), true);
+  }
+  assert.equal(world.isReinforced(4, 15), false);
+  assert.equal(world.reinforce(6, 15), true);
+  assert.equal(world.tickCalendar(world.nextEarthquakeAt), true);
+  assert.equal(world.getBackground(4, 15), AIR);
+  assert.notEqual(world.get(4, 15), MAT.REINFORCED_WALL);
+  for (const [x, y] of [[3, -1], [6, 15]]) {
+    assert.equal(world.getBackground(x, y), MAT.BACKGROUND_WALL);
+    assert.equal(world.get(x, y), MAT.REINFORCED_WALL);
+  }
 });

@@ -21,6 +21,8 @@ export const PICKS = Object.freeze({
   ...Object.fromEntries(['industrial', 'advanced', 'electric', 'heavyDrill', 'geoDrill'].map(id => [id, Object.freeze(TOOLS[id])])),
 });
 
+const structuralKits = Object.values(BUILD).filter(build => build.tile || build.background).map(build => build.id);
+
 export const SHOPS = Object.freeze([
   Object.freeze({
     id: 'rustwater-survey', name: 'Survey Station', type: 'technology', district: 'Rustwater Outpost',
@@ -37,7 +39,7 @@ export const SHOPS = Object.freeze([
   }),
   Object.freeze({
     id: 'rustwater-hardware', name: 'Frame & Rail', type: 'construction', district: 'Rustwater Outpost',
-    x: 620, y: -93, w: 158, h: 93, doorX: 699, kits: Object.freeze(['ladder', 'block', 'platform', 'lamp', 'crate',
+    x: 620, y: -93, w: 158, h: 93, doorX: 699, kits: Object.freeze([...structuralKits, 'crate', 'lift_rail',
       'reinforcement', 'reinforcement_2', 'reinforcement_3', 'reinforcement_4', 'reinforcement_5', ...Object.keys(CABLES)]),
     batteries: Object.freeze(Object.keys(BATTERIES)),
   }),
@@ -45,7 +47,7 @@ export const SHOPS = Object.freeze([
     id: 'rustwater-machinery', name: 'Foundry Supply', type: 'machinery', district: 'Rustwater Outpost',
     x: 840, y: -110, w: 178, h: 110, doorX: 929, kits: Object.freeze(['miner', 'belt', 'crusher', 'furnace', 'crate', 'generator',
       'belt_fast', 'belt_vertical', 'splitter', 'sorter', 'cargo_lift',
-      'charge_small', 'charge_vehicle', 'charge_rapid', 'lift_personnel', 'lift_cargo']),
+      'charge_small', 'charge_vehicle', 'charge_rapid', 'lift_personnel', 'lift_cargo', 'lift_rail']),
   }),
   Object.freeze({
     id: 'rustwater-rigs', name: 'Rig Works', type: 'vehicle', district: 'Rustwater Outpost',
@@ -69,7 +71,8 @@ export const SHOPS = Object.freeze([
     id: 'highland-machinery', name: 'Mill Supply', type: 'machinery', district: 'Highland Junction',
     x: -1351, y: -97, w: 74, h: 97, doorX: -1314,
     kits: Object.freeze(['miner_mk2', 'burrow', 'badger', 'rockjaw_miner', 'stonebreaker', 'leviathan_miner', 'abyss', 'miner_mk3',
-      'crusher_mk2', 'furnace_mk2', 'refinery', 'warehouse', 'generator_mk2', 'battery', 'charge_heavy', 'charge_ultra', 'lift_atlas']),
+      'crusher_mk2', 'furnace_mk2', 'refinery', 'warehouse', 'generator_mk2', 'battery', 'charge_heavy', 'charge_ultra',
+      'lift_industrial', 'lift_high_speed', 'lift_atlas', 'lift_rail']),
   }),
 ]);
 

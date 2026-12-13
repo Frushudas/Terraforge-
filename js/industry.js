@@ -7,7 +7,46 @@ const kit = (id, name, kind, color, cost, description, properties = {}) => Objec
 
 export const BUILD = Object.freeze(Object.fromEntries([
   kit('block', 'Foundry block', 'block', '#a8a4a1', 3, 'A solid structural tile.', { tile: MAT.BRICK, solid: true }),
+  kit('stone_block', 'Stone block', 'block', '#9c9993', 5, 'A solid dressed-stone building block.', {
+    tile: MAT.STONE_BLOCK, solid: true,
+  }),
+  kit('concrete_block', 'Concrete block', 'block', '#b2a898', 8, 'A solid cast block for buildings and mine entrances.', {
+    tile: MAT.CONCRETE_BLOCK, solid: true,
+  }),
+  kit('steel_block', 'Steel block', 'block', '#8fa0ab', 16, 'A solid panel of riveted structural steel.', {
+    tile: MAT.STEEL_BLOCK, solid: true,
+  }),
+  kit('glass_block', 'Glass block', 'block', '#91b7bb', 10, 'A solid window panel for an enclosed workshop.', {
+    tile: MAT.GLASS_BLOCK, solid: true,
+  }),
   kit('platform', 'Catwalk', 'platform', '#a9987c', 4, 'A walkable ledge with room to climb through.', { tile: MAT.PLATFORM }),
+  kit('wood_platform', 'Wood platform', 'platform', '#b48f63', 3, 'A timber ledge you can jump through from below.', {
+    tile: MAT.WOOD_PLATFORM,
+  }),
+  kit('stone_platform', 'Stone platform', 'platform', '#a5a198', 6, 'A dressed-stone ledge with a one-way walking surface.', {
+    tile: MAT.STONE_PLATFORM,
+  }),
+  kit('steel_catwalk', 'Steel catwalk', 'platform', '#a0a9af', 12, 'A steel walkway with a one-way walking surface.', {
+    tile: MAT.STEEL_CATWALK,
+  }),
+  kit('reinforced_wall', 'Reinforced wall', 'wall', '#88958f', 19, 'A solid wall faced with heavy steel ribs.', {
+    tile: MAT.REINFORCED_WALL, solid: true,
+  }),
+  kit('industrial_floor', 'Industrial floor', 'floor', '#aaa594', 11, 'A solid, treaded deck for industrial rooms.', {
+    tile: MAT.INDUSTRIAL_FLOOR, solid: true,
+  }),
+  kit('support_beam', 'Support beam', 'beam', '#948c73', 9, 'A beam for framing workshops and shafts.', {
+    tile: MAT.SUPPORT_BEAM, solid: MATERIALS[MAT.SUPPORT_BEAM]?.solid,
+  }),
+  kit('vehicle_ramp', 'Vehicle ramp', 'ramp', '#b5a16e', 13, 'A sloped approach for walking and driving. Rotate to reverse the slope.', {
+    tile: MAT.RAMP_RIGHT, reverseTile: MAT.RAMP_LEFT, solid: true, directional: true,
+  }),
+  kit('background_wall', 'Background wall', 'wall', '#756963', 2, 'A backing panel that shares a tile with foreground construction.', {
+    background: MAT.BACKGROUND_WALL,
+  }),
+  kit('door', 'Workshop door', 'door', '#ad936a', 13, 'A solid framed door that opens when interacted with.', {
+    tile: MAT.DOOR_CLOSED, variants: Object.freeze([MAT.DOOR_OPEN]), solid: true,
+  }),
   kit('ladder', 'Ladder', 'ladder', '#d2ab67', 4, 'Climb a shaft with W and S.', { tile: MAT.LADDER }),
   kit('lamp', 'Work lamp', 'lamp', '#ffd466', 9, 'Mount a warm light in a tunnel.', { tile: MAT.LIGHT }),
   kit('miner', 'Pebble', 'miner', '#d5a064', 62, 'Samples shallow ground through a small drill head.', {
@@ -100,6 +139,7 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('battery', 'Grid battery', 'battery', '#9fb381', 116, 'Stores spare generator power and backs up nearby machines.', {
     capacity: 0, supply: 3, radius: 6, chargeRate: 2, chargeCapacity: 64,
   }),
+  kit('lift_rail', 'Elevator rail', 'lift_rail', '#a7b3cd', 4, 'Extends an elevator shaft by one tile from an installed station.'),
   ...Object.values(CHARGERS).map(device => kit(device.id, device.name, 'charger', '#91bca5', device.cost, device.description,
     { ...device, minCable: device.rank, capacity: 0 })),
   ...Object.values(LIFTS).map(device => kit(device.id, device.name, 'lift', '#a7b3cd', device.cost, device.description,
@@ -166,7 +206,12 @@ for (const material of rawMaterials.values()) {
 export const RESOURCE_PRODUCTS = Object.freeze(products);
 export const resourceInfo = key => rawMaterials.get(key) || RESOURCE_PRODUCTS[key];
 
-const placedTiles = new Map(Object.values(BUILD).filter(build => build.tile).map(build => [build.tile, build.id]));
+const placedTiles = new Map(Object.values(BUILD).flatMap(build =>
+  [build.tile, build.reverseTile, ...(build.variants ?? [])].filter(Number.isInteger).map(tile => [tile, build])));
+const backingTiles = new Map(Object.values(BUILD).filter(build => build.background).map(build => [build.background, build]));
+const tileForDirection = (build, dir) => dir < 0 && build.reverseTile ? build.reverseTile : build.tile;
+
+export const constructionKitForTile = tile => placedTiles.get(tile);
 const MAX_MACHINES = 15000;
 const cellKey = (x, y) => `${x},${y}`;
 const failure = reason => ({ ok: false, reason });
@@ -175,6 +220,7 @@ const unrestricted = () => true;
 const standby = () => false;
 const inBounds = (build, x, y) => Number.isSafeInteger(x) && Number.isSafeInteger(y) &&
   x >= -WORLD_HALF_WIDTH && x + build.w <= WORLD_HALF_WIDTH && y + build.h <= WORLD_DEPTH;
+const isShaftLadder = (tile, x, y) => tile === MAT.LADDER && x === 2 && y >= -1 && y <= 10;
 const stock = (inventory, key) => {
   const count = inventory?.[key];
   return Number.isSafeInteger(count) && count > 0 ? count : 0;
@@ -260,7 +306,7 @@ export function validateFactorySnapshot(snapshot) {
   const occupied = new Set();
   return Array.from(snapshot, saved => {
     const build = Object.hasOwn(BUILD, saved?.id) && BUILD[saved.id];
-    if (!build || build.tile || build.tier || !inBounds(build, saved.x, saved.y)) {
+    if (!build || build.tile || build.background || build.tier || build.kind === 'lift_rail' || !inBounds(build, saved.x, saved.y)) {
       throw new TypeError('Invalid machine footprint.');
     }
     const { id, x, y, dir, buffer = [], output = [], progress = 0, fuel = 0, drillDepth = 0, lane = 0 } = saved;
@@ -419,8 +465,13 @@ export class Factory {
     const build = Object.hasOwn(BUILD, id) && BUILD[id];
     if (!build || !Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return failure('Choose a grid cell.');
     if (!inBounds(build, x, y)) return failure('The footprint lies beyond the world boundary.');
+    if (build.kind === 'lift_rail') return failure('Use an elevator station to extend the rail.');
     if (!stock(inventory, id)) return failure(`No ${build.name.toLowerCase()} in your pack.`);
     const facing = build.vertical ? (dir < 0 ? -2 : 2) : (dir < 0 ? -1 : 1);
+    if (build.background) {
+      if (world.getBackground(x, y) !== AIR) return failure('This cell already has a background wall.');
+      return success({ build, dir: facing, layer: 'background', tile: build.background });
+    }
     if (build.tier) {
       const needed = world.reinforcementTier(x, y);
       if (!Number.isFinite(needed)) return failure('This cell lies outside the reinforcement zone.');
@@ -444,7 +495,7 @@ export class Factory {
       if (deposit?.blocked) return failure('The drill cannot cut through protected ground.');
       if (!deposit) return failure('No drillable material beneath this footprint.');
     }
-    return success({ build, dir: facing });
+    return success({ build, dir: facing, tile: tileForDirection(build, facing) });
   }
 
   place(id, x, y, dir, world, inventory, player, canExcavate = unrestricted) {
@@ -454,29 +505,78 @@ export class Factory {
     let object;
     if (build.tier) {
       for (const [tx, ty] of check.cells) world.reinforce(tx, ty, build.tier);
+    } else if (build.background) {
+      if (!world.setBackground(x, y, check.tile)) return failure('This cell cannot hold a background wall.');
     } else if (build.tile) {
-      if (!world.set(x, y, build.tile)) return failure('This cell cannot hold construction.');
+      if (!world.set(x, y, check.tile)) return failure('This cell cannot hold construction.');
     } else {
       object = makeObject(id, x, y, check.dir);
       this.#add(object);
     }
     addItem(inventory, id, -1);
-    return success({ object, build });
+    return success({ object, build, tile: check.tile });
   }
 
-  remove(x, y, inventory, world) {
-    if (!inventory) return failure('Your pack is unavailable.');
+  replacementPreview(id, x, y, world, inventory, player, dir = 1) {
+    const build = Object.hasOwn(BUILD, id) && BUILD[id];
+    if (!build?.tile || build.w !== 1 || build.h !== 1) return failure('Select a construction tile to place.');
+    if (!inBounds(build, x, y)) return failure('The tile lies beyond the world boundary.');
     const object = this.at(x, y);
+    if (object) return { ...failure('Dismantle this machine before building here.'), important: true, object };
+    const installedTile = world.get(x, y);
+    if (isShaftLadder(installedTile, x, y)) return failure('The shaft ladder is permanent.');
+    const previous = constructionKitForTile(installedTile);
+    if (!previous) return failure('Aim at a construction tile to replace it.');
+    const tile = tileForDirection(build, dir);
+    const reorienting = previous === build && Boolean(build.reverseTile) && tile !== installedTile;
+    if (previous === build && !reorienting) return failure('This tile already has that construction.');
+    if (!reorienting && !stock(inventory, id)) return failure(`No ${build.name.toLowerCase()} in your pack.`);
+    if (!reorienting && stock(inventory, previous.id) === Number.MAX_SAFE_INTEGER) return failure('Your pack cannot hold the recovered tile.');
+    if (overlapsPlayer(build, x, y, player)) return failure('Step clear of the footprint.');
+    return success({ build, previous, tile, reorienting });
+  }
+
+  replaceTile(id, x, y, world, inventory, player, dir = 1) {
+    const check = this.replacementPreview(id, x, y, world, inventory, player, dir);
+    if (!check.ok) return check;
+    if (!world.set(x, y, check.tile)) return failure('This cell cannot hold construction.');
+    if (!check.reorienting) {
+      addItem(inventory, id, -1);
+      addItem(inventory, check.previous.id, 1);
+    }
+    return check;
+  }
+
+  removalPreview(x, y, world, { background = false } = {}) {
+    const backing = backingTiles.get(world?.getBackground?.(x, y));
+    if (background) {
+      return backing ? success({ build: backing, layer: 'background' }) : failure('No background wall here.');
+    }
+    const object = this.at(x, y);
+    if (object) return success({ object, build: BUILD[object.id], layer: 'machine', important: true });
+    const tile = world?.get(x, y);
+    if (isShaftLadder(tile, x, y)) return failure('The shaft ladder is permanent.');
+    const build = constructionKitForTile(tile);
+    if (build) return success({ build, layer: 'foreground' });
+    if (backing) return success({ build: backing, layer: 'background' });
+    return failure('No construction to recover here.');
+  }
+
+  remove(x, y, inventory, world, options) {
+    if (!inventory) return failure('Your pack is unavailable.');
+    const check = this.removalPreview(x, y, world, options);
+    if (!check.ok) return check;
+    const { object, build, layer } = check;
     if (object) {
       if (!storeItems(inventory, machineItems([object]))) return failure('Your pack cannot hold the recovered items.');
       this.#discard(object);
-      return success({ object, build: BUILD[object.id], count: 1 });
+      return success({ object, build, layer, count: 1 });
     }
-    const id = world && placedTiles.get(world.get(x, y));
-    if (id && stock(inventory, id) === Number.MAX_SAFE_INTEGER) return failure('Your pack cannot hold another kit.');
-    if (!id || !world.set(x, y, AIR)) return failure('No construction to recover here.');
-    addItem(inventory, id, 1);
-    return success({ build: BUILD[id], count: 1 });
+    if (stock(inventory, build.id) === Number.MAX_SAFE_INTEGER) return failure('Your pack cannot hold another kit.');
+    const removed = layer === 'background' ? world.setBackground(x, y, AIR) : world.set(x, y, AIR);
+    if (!removed) return failure('No construction to recover here.');
+    addItem(inventory, build.id, 1);
+    return success({ build, layer, count: 1 });
   }
 
   collect(x, y, inventory) {

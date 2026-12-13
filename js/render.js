@@ -50,6 +50,13 @@ const CRACK_PATHS = [
   [[4, 17], [6, 21], [4, 24]], [[19, 7], [18, 3], [20, 0]],
 ];
 
+const PLACEMENT_STYLES = {
+  build: { outline: '#a9d8ae', tint: 'rgba(115,188,128,.18)', opacity: .53 },
+  replace: { outline: '#a7d6e5', tint: 'rgba(118,179,199,.20)', opacity: .47 },
+  remove: { outline: '#f0ce84', tint: 'rgba(217,180,102,.24)', opacity: 0 },
+  blocked: { outline: '#f29886', tint: 'rgba(216,102,88,.23)', opacity: .27 },
+};
+
 function hash(x, y = 0, salt = 0) {
   let value = Math.imul(x + 131, 0x85ebca6b) ^ Math.imul(y + 221, 0xc2b2ae35) ^ Math.imul(salt, 0x27d4eb2d);
   value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
@@ -91,10 +98,154 @@ function spriteCanvas(size) {
   return canvas;
 }
 
+const PLATFORM_COLORS = {
+  wood_platform: ['#9d754e', '#d2ab74', '#634d3d'],
+  stone_platform: ['#778180', '#b4bdb2', '#515c5e'],
+  steel_catwalk: ['#778889', '#b1c7bd', '#47585c'],
+};
+
+function drawDoorSprite(ctx, x, y, closed, top = true, bottom = true) {
+  if (closed) {
+    rect(ctx, x, y, TILE, TILE, '#4d5757');
+    rect(ctx, x + 4, y, TILE - 8, TILE, '#73837f');
+    if (top) {
+      rect(ctx, x + 6, y + 6, TILE - 12, 5, '#394c51');
+      rect(ctx, x + 7, y + 7, TILE - 14, 1, '#9fb4a6');
+    }
+    if (bottom) rect(ctx, x + 15, y + 14, 3, 2, '#d2b077');
+  }
+  rect(ctx, x, y, 3, TILE, '#526263');
+  rect(ctx, x + TILE - 3, y, 3, TILE, '#526263');
+  if (top) {
+    rect(ctx, x, y, TILE, 3, '#627170');
+    rect(ctx, x + 1, y + 1, TILE - 2, 1, '#9fae9c');
+    rect(ctx, x + TILE - 3, y + 6, 2, 3, closed ? '#dcaa73' : '#a9cf9c');
+  }
+  if (bottom) rect(ctx, x + 1, y + TILE - 2, TILE - 2, 2, '#a28f71');
+}
+
+function drawConstructionSprite(ctx, key, variation) {
+  const platform = PLATFORM_COLORS[key];
+  if (platform) {
+    const [main, edge, shadow] = platform;
+    rect(ctx, 0, 0, TILE, 5, main);
+    rect(ctx, 0, 0, TILE, 1, edge);
+    rect(ctx, 0, 4, TILE, 2, shadow);
+    for (let x = 2; x < TILE - 1; x += key === 'steel_catwalk' ? 4 : 7) {
+      rect(ctx, x, 2, 1, 2, shadow);
+      rect(ctx, x + 1, 5, 1, 3, shadow);
+    }
+    return true;
+  }
+
+  switch (key) {
+    case 'stone_block':
+      rect(ctx, 0, 0, TILE, TILE, '#59605e');
+      polygon(ctx, [[2, 3], [9, 1], [21, 3], [23, 11], [20, 21], [10, 23], [2, 20]], '#777d75');
+      stroke(ctx, [[2, 9], [4, 4], [11, 3], [20, 5]], '#a2a094');
+      stroke(ctx, [[5, 20], [12, 21], [19, 18], [21, 12]], '#5a605b', 2);
+      rect(ctx, 7 + variation, 12, 6, 1, '#656d65');
+      break;
+    case 'concrete_block':
+      rect(ctx, 0, 0, TILE, TILE, '#575e5c');
+      rect(ctx, 1, 1, TILE - 2, TILE - 2, '#a3a294');
+      rect(ctx, 2, 2, TILE - 4, 1, '#ccbfaa');
+      rect(ctx, 22, 3, 1, TILE - 5, '#817e71');
+      rect(ctx, 2, 21, TILE - 4, 1, '#827f72');
+      for (let i = 0; i < 10; i++) {
+        const x = 4 + Math.floor(hash(i, variation, 121) * 16);
+        const y = 4 + Math.floor(hash(i, variation, 122) * 16);
+        rect(ctx, x, y, 1, 1, i % 2 ? '#929387' : '#b4b1a2');
+      }
+      break;
+    case 'steel_block':
+    case 'reinforced_wall': {
+      const armored = key === 'reinforced_wall';
+      rect(ctx, 0, 0, TILE, TILE, '#414d53');
+      rect(ctx, 2, 2, TILE - 4, TILE - 4, armored ? '#64716d' : '#687e86');
+      rect(ctx, 2, 2, TILE - 4, 1, '#aab6ad');
+      rect(ctx, 21, 3, 1, TILE - 6, '#526267');
+      if (armored) {
+        stroke(ctx, [[4, 4], [20, 20]], '#435050', 4);
+        stroke(ctx, [[4, 20], [20, 4]], '#435050', 4);
+        rect(ctx, 9, 9, 6, 6, '#887854');
+        rect(ctx, 10, 10, 4, 1, '#c2a678');
+      } else {
+        polygon(ctx, [[3, 12], [12, 3], [19, 3], [3, 19]], 'rgba(177,190,180,.21)');
+      }
+      for (const [x, y] of [[4, 4], [18, 4], [4, 18], [18, 18]]) {
+        rect(ctx, x, y, 2, 2, '#b6b9a2');
+      }
+      break;
+    }
+    case 'glass_block':
+      rect(ctx, 0, 0, TILE, TILE, 'rgba(104,161,167,.2)');
+      rect(ctx, 0, 0, TILE, 2, '#94b8b2');
+      rect(ctx, 0, 2, 1, TILE - 3, '#83a7a5');
+      rect(ctx, TILE - 2, 2, 2, TILE - 3, '#5e7d83');
+      rect(ctx, 0, TILE - 2, TILE, 2, '#687e84');
+      polygon(ctx, [[2, 10], [10, 2], [15, 2], [2, 15]], 'rgba(188,220,210,.32)');
+      polygon(ctx, [[10, 21], [21, 10], [21, 12], [12, 21]], 'rgba(193,221,214,.32)');
+      break;
+    case 'industrial_floor':
+      rect(ctx, 0, 0, TILE, TILE, '#4d5656');
+      rect(ctx, 0, 0, TILE, 5, '#87948a');
+      rect(ctx, 0, 0, TILE, 1, '#c0c6ac');
+      rect(ctx, 0, 5, TILE, 2, '#b2986d');
+      for (let x = 2; x < TILE - 2; x += 5) {
+        rect(ctx, x, 4, 2, 4, '#59584d');
+        rect(ctx, x + 1, 11, 2, 8, '#687471');
+      }
+      rect(ctx, 0, 21, TILE, 2, '#394547');
+      break;
+    case 'support_beam':
+      rect(ctx, 5, 0, 14, 3, '#788682');
+      rect(ctx, 8, 2, 8, TILE - 4, '#536063');
+      rect(ctx, 9, 2, 2, TILE - 4, '#9bae9e');
+      rect(ctx, 14, 3, 2, TILE - 6, '#445253');
+      rect(ctx, 5, TILE - 3, 14, 3, '#778480');
+      rect(ctx, 7, 1, 2, 1, '#bbc0a5');
+      rect(ctx, 15, TILE - 2, 2, 1, '#bbc0a5');
+      break;
+    case 'ramp_right':
+    case 'ramp_left':
+      ctx.save();
+      if (key === 'ramp_left') {
+        ctx.translate(TILE, 0);
+        ctx.scale(-1, 1);
+      }
+      polygon(ctx, [[0, TILE], [TILE, 0], [TILE, TILE]], '#5b6969');
+      polygon(ctx, [[9, 22], [21, 10], [21, 22]], '#455456');
+      stroke(ctx, [[2, TILE - 1], [TILE - 1, 2]], '#c9aa74', 2);
+      stroke(ctx, [[9, 21], [20, 10], [20, 21], [9, 21]], '#79867e');
+      rect(ctx, 18, 16, 2, 2, '#b2a987');
+      ctx.restore();
+      break;
+    case 'door_closed':
+    case 'door_open':
+      drawDoorSprite(ctx, 0, 0, key === 'door_closed');
+      break;
+    case 'background_wall':
+      rect(ctx, 0, 0, TILE, TILE, '#3c4848');
+      rect(ctx, 0, 0, TILE, 1, '#2b393b');
+      rect(ctx, 0, 12, TILE, 1, '#2f3c3e');
+      rect(ctx, 7, 1, 1, 11, '#334244');
+      rect(ctx, 17, 13, 1, 11, '#334244');
+      rect(ctx, 9, 2, 11, 1, '#4b5553');
+      rect(ctx, 3, 14, 10, 1, '#4b5553');
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
+
 function makeTerrainSprite(id, variation) {
   const canvas = spriteCanvas(TILE);
   const ctx = canvas.getContext('2d');
-  const key = MATERIALS[id]?.key?.toUpperCase().replace(/-/g, '_');
+  const material = MATERIALS[id];
+  if (drawConstructionSprite(ctx, material?.key, variation)) return canvas;
+  const key = material?.key?.toUpperCase().replace(/-/g, '_');
   const ore = ORE_COLORS[key];
   const palette = EARTH_COLORS[key] ?? (ore ? EARTH_COLORS.SOFT_STONE : EARTH_COLORS.DIRT);
   const rock = ore || (EARTH_COLORS[key] && key !== 'DIRT' && key !== 'SAND' && key !== 'CLAY');
@@ -504,6 +655,8 @@ function drawInfrastructure(ctx, id, x, y, lights = null) {
     }
   }
 }
+
+const usesInfrastructureSprite = id => id === MAT.LADDER || id === MAT.LIGHT || id === MAT.PLATFORM;
 
 function drawDirection(ctx, x, y, dir, color) {
   const angle = dir === 2 ? -Math.PI / 2 : dir === -2 ? Math.PI / 2 : dir < 0 ? Math.PI : 0;
@@ -973,7 +1126,7 @@ function drawCracks(ctx, target) {
   }
 }
 
-function drawTarget(ctx, target, color, fill, w = 1, h = 1) {
+function drawTarget(ctx, target, color, fill, w = 1, h = 1, dashed = false) {
   const tx = target.tx ?? target.x;
   const ty = target.ty ?? target.y;
   if (!Number.isFinite(tx) || !Number.isFinite(ty)) return;
@@ -982,9 +1135,12 @@ function drawTarget(ctx, target, color, fill, w = 1, h = 1) {
   const width = w * TILE;
   const height = h * TILE;
   if (fill) rect(ctx, x + 1, y + 1, width - 2, height - 2, fill);
+  ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = 1;
+  if (dashed) ctx.setLineDash([4, 3]);
   ctx.strokeRect(x + .5, y + .5, width - 1, height - 1);
+  ctx.restore();
   for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + width - 1, y, -1, 1], [x, y + height - 1, 1, -1], [x + width - 1, y + height - 1, -1, -1]]) {
     rect(ctx, cx + Math.min(0, dx * 5), cy, 6, 2, color);
     rect(ctx, cx, cy + Math.min(0, dy * 5), 2, 6, color);
@@ -1113,28 +1269,39 @@ export class Renderer {
 
   placement(preview, clock) {
     const ctx = this.ctx;
-    const { tx, ty, id, valid, dir, removing, cells } = preview;
+    const { tx, ty, id, valid, dir, removing, replacing, cells } = preview;
     const build = BUILD[id];
     const x = tx * TILE;
     const y = ty * TILE;
-    const outline = valid ? (removing ? '#f0ce84' : '#a9d8ae') : '#f29886';
-    const fill = valid ? (removing ? 'rgba(217,180,102,.28)' : 'rgba(115,188,128,.26)') : 'rgba(216,102,88,.31)';
+    const mode = removing ? 'remove' : replacing ? 'replace' : 'build';
+    const { outline, tint, opacity } = PLACEMENT_STYLES[valid ? mode : 'blocked'];
     if (valid && cells?.length) {
       for (const [cellX, cellY] of cells) {
-        rect(ctx, cellX * TILE + 1, cellY * TILE + 1, TILE - 2, TILE - 2, fill);
+        rect(ctx, cellX * TILE + 1, cellY * TILE + 1, TILE - 2, TILE - 2, tint);
       }
     } else if (build && !removing && !build.tier) {
-      ctx.globalAlpha = .68;
-      if (build.tile === MAT.BRICK) {
-        ctx.drawImage(this.tile(MAT.BRICK, 0), x, y);
-      } else if (build.tile) {
-        drawInfrastructure(ctx, build.tile, x, y);
+      ctx.save();
+      ctx.globalAlpha = opacity;
+      const tile = build.background ?? (dir < 0 ? build.reverseTile ?? build.tile : build.tile);
+      if (usesInfrastructureSprite(tile)) {
+        drawInfrastructure(ctx, tile, x, y);
+      } else if (tile) {
+        ctx.drawImage(this.tile(tile, 0), x, y);
       } else {
         drawFactoryObject(ctx, { x: tx, y: ty, dir }, build, clock);
       }
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
-    drawTarget(ctx, preview, outline, fill, preview.w, preview.h);
+    ctx.save();
+    ctx.globalAlpha = .3;
+    for (let column = 1; column < preview.w; column++) {
+      rect(ctx, x + column * TILE, y + 1, 1, preview.h * TILE - 2, outline);
+    }
+    for (let row = 1; row < preview.h; row++) {
+      rect(ctx, x + 1, y + row * TILE, preview.w * TILE - 2, 1, outline);
+    }
+    ctx.restore();
+    drawTarget(ctx, preview, outline, tint, preview.w, preview.h, Boolean(replacing));
   }
 
   terrain(world, bounds, lights) {
@@ -1151,28 +1318,39 @@ export class Renderer {
         const y = ty * TILE;
         const id = world.get(tx, ty);
         const variant = hash(tx, ty);
-        const open = !MATERIALS[id]?.solid;
+        const material = MATERIALS[id];
+        const open = !material?.solid;
         const braced = ty >= ground && world.isReinforced(tx, ty);
-        if (ty >= ground && open) {
-          ctx.drawImage(this.caves[Math.floor(variant * 4)], x, y);
-          if (world.isSolid(tx, ty - 1)) rect(ctx, x, y, TILE, 3, 'rgba(21,24,30,.57)');
-          if (world.isSolid(tx - 1, ty)) rect(ctx, x, y, 3, TILE, 'rgba(21,24,30,.44)');
-          if (braced) drawBracing(ctx, world, tx, ty, true);
+        if (open || id === MAT.GLASS_BLOCK) {
+          if (ty >= ground) {
+            ctx.drawImage(this.caves[Math.floor(variant * 4)], x, y);
+            if (world.isSolid(tx, ty - 1)) rect(ctx, x, y, TILE, 3, 'rgba(21,24,30,.57)');
+            if (world.isSolid(tx - 1, ty)) rect(ctx, x, y, 3, TILE, 'rgba(21,24,30,.44)');
+          }
+          const background = world.getBackground(tx, ty);
+          if (background === MAT.BACKGROUND_WALL) ctx.drawImage(this.tile(background, 0), x, y);
+          if (open && braced) drawBracing(ctx, world, tx, ty, true);
         }
         if (id === MAT.AIR) continue;
-        if (id === MAT.LADDER || id === MAT.LIGHT || id === MAT.PLATFORM) {
+        if (usesInfrastructureSprite(id)) {
           drawInfrastructure(ctx, id, x, y, lights);
           continue;
         }
-        ctx.drawImage(this.tile(id, Math.floor(variant * 6)), x, y);
-        if (ty === ground && id !== MAT.BRICK && !world.isSolid(tx, ty - 1)) {
-          drawSurfaceGrass(ctx, tx, ty, id);
-        } else if (world.get(tx, ty - 1) === MAT.AIR) {
-          rect(ctx, x, y, TILE, 1, 'rgba(187,157,126,.38)');
-          rect(ctx, x + 3, y + 1, 8, 1, 'rgba(185,147,118,.2)');
+        if (id === MAT.DOOR_OPEN || id === MAT.DOOR_CLOSED) {
+          drawDoorSprite(ctx, x, y, id === MAT.DOOR_CLOSED, world.get(tx, ty - 1) !== id, world.get(tx, ty + 1) !== id);
+        } else {
+          ctx.drawImage(this.tile(id, Math.floor(variant * 6)), x, y);
         }
-        if (world.get(tx + 1, ty) === MAT.AIR && ty > ground) rect(ctx, x + TILE - 1, y, 1, TILE, 'rgba(23,26,30,.6)');
-        if (braced) drawBracing(ctx, world, tx, ty, false);
+        if (material?.resource) {
+          if (ty === ground && !world.isSolid(tx, ty - 1)) {
+            drawSurfaceGrass(ctx, tx, ty, id);
+          } else if (world.get(tx, ty - 1) === MAT.AIR) {
+            rect(ctx, x, y, TILE, 1, 'rgba(187,157,126,.38)');
+            rect(ctx, x + 3, y + 1, 8, 1, 'rgba(185,147,118,.2)');
+          }
+          if (world.get(tx + 1, ty) === MAT.AIR && ty > ground) rect(ctx, x + TILE - 1, y, 1, TILE, 'rgba(23,26,30,.6)');
+        }
+        if (braced && !open) drawBracing(ctx, world, tx, ty, false);
       }
     }
   }

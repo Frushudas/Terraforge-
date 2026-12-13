@@ -1,4 +1,4 @@
-import { MAT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
+import { MAT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isPlatform } from './world.js';
 
 const EDGE = 0.001;
 const GRAVITY = 845;
@@ -49,6 +49,32 @@ export function bodyIsBlocked(world, body) {
   return false;
 }
 
+// Ramps use a one-way sloped surface so the underside of an elevated ramp remains clear.
+export function rampSurface(world, x, width, foot, above, below) {
+  let surface = Infinity;
+  for (let ty = tileAt(foot - above - EDGE); ty <= tileAt(foot + below + EDGE); ty++) {
+    for (let tx = tileAt(x + EDGE); tx <= tileAt(x + width - EDGE); tx++) {
+      const tile = world.get(tx, ty);
+      if (tile !== MAT.RAMP_RIGHT && tile !== MAT.RAMP_LEFT) continue;
+      const start = tx * TILE;
+      const highEdge = tile === MAT.RAMP_RIGHT
+        ? Math.min(TILE, x + width - start) : Math.max(0, x - start);
+      const y = ty * TILE + (tile === MAT.RAMP_RIGHT ? TILE - highEdge : highEdge);
+      if (y >= foot - above - EDGE && y <= foot + below + EDGE) surface = Math.min(surface, y);
+    }
+  }
+  return surface;
+}
+
+export function climbRamp(world, body, nextX) {
+  if (!body.grounded || body.vy < 0 || nextX === body.x) return;
+  const foot = body.y + body.height;
+  const next = rampSurface(world, nextX, body.width, foot, Math.abs(nextX - body.x), 0);
+  if (next < foot && !bodyIsBlocked(world, { ...body, x: nextX, y: next - body.height })) {
+    body.y = next - body.height;
+  }
+}
+
 function onLadder(world, player) {
   const tx = tileAt(player.x + player.width * 0.5);
   const top = tileAt(player.y + player.height * 0.3);
@@ -61,6 +87,7 @@ function moveHorizontal(world, player, dt) {
   if (!player.vx) return;
   const movingRight = player.vx > 0;
   const next = player.x + player.vx * dt;
+  climbRamp(world, player, next);
   const tx = tileAt(movingRight ? next + player.width - EDGE : next + EDGE);
   const top = tileAt(player.y + EDGE);
   const bottom = tileAt(player.y + player.height - EDGE);
@@ -75,6 +102,7 @@ function moveHorizontal(world, player, dt) {
 
 function moveVertical(world, player, dt, drop) {
   if (!player.vy) return;
+  const wasGrounded = player.grounded;
   const descending = player.vy > 0;
   const next = player.y + player.vy * dt;
   const ty = tileAt(descending ? next + player.height : next + EDGE);
@@ -83,13 +111,23 @@ function moveVertical(world, player, dt, drop) {
   player.grounded = false;
   for (let tx = left; tx <= right; tx++) {
     const tile = world.get(tx, ty);
-    const platform = descending && !drop && tile === MAT.PLATFORM
+    const platform = descending && !drop && isPlatform(tile)
       && player.y + player.height <= ty * TILE + EDGE;
     if (!platform && !world.isSolid(tx, ty)) continue;
     player.y = descending ? ty * TILE - player.height : (ty + 1) * TILE;
     player.grounded = descending;
     player.vy = 0;
     return;
+  }
+  if (descending) {
+    const surface = rampSurface(world, player.x, player.width, player.y + player.height, 0,
+      next - player.y + (wasGrounded ? Math.abs(player.vx) * dt : 0));
+    if (Number.isFinite(surface)) {
+      player.y = surface - player.height;
+      player.grounded = true;
+      player.vy = 0;
+      return;
+    }
   }
   player.y = next;
 }

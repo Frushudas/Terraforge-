@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BUILD, Factory, acceptsMaterial, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
+import { BUILD, Factory, acceptsMaterial, constructionKitForTile, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
 import { CHARGERS, LIFTS, PowerNetwork } from '../js/power.js';
 import { SHOPS, quoteSale } from '../js/town.js';
 import { MAT, MATERIALS, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
@@ -84,6 +84,134 @@ test('construction rejects blocked footprints and braces only eligible ground', 
   assert.equal(world.isReinforced(1, 6), true);
   assert.equal(factory.place('reinforcement_5', 0, REINFORCEMENT_LIMIT, 1, world, bag).ok, true);
   assert.equal(world.isReinforced(0, REINFORCEMENT_LIMIT + 1), false);
+});
+
+test('replacement swaps one construction tile, returns the old kit, and keeps its reinforcement', () => {
+  const world = new World('replacement');
+  const factory = new Factory();
+  const bag = { platform: 1, lamp: 1 };
+  assert.equal(world.set(3, 5, MAT.AIR), true);
+  assert.equal(factory.place('platform', 3, 5, 1, world, bag).ok, true);
+  assert.equal(world.reinforce(3, 5), true);
+
+  const preview = factory.replacementPreview('lamp', 3, 5, world, bag);
+  assert.equal(preview.ok, true);
+  assert.equal(preview.build.id, 'lamp');
+  assert.equal(preview.previous.id, 'platform');
+  assert.equal(world.get(3, 5), MAT.PLATFORM);
+  assert.deepEqual(bag, { platform: 0, lamp: 1 });
+
+  assert.equal(factory.replaceTile('lamp', 3, 5, world, bag).ok, true);
+  assert.equal(world.get(3, 5), MAT.LIGHT);
+  assert.equal(world.isReinforced(3, 5), true);
+  assert.deepEqual(bag, { platform: 1, lamp: 0 });
+  assert.equal(factory.replaceTile('lamp', 3, 5, world, { lamp: 1 }).ok, false);
+
+  const reloaded = new World('replacement', world.snapshot());
+  assert.equal(reloaded.get(3, 5), MAT.LIGHT);
+  assert.equal(reloaded.isReinforced(3, 5), true);
+  assert.equal(factory.replaceTile('platform', 3, 5, reloaded, bag).ok, true);
+  assert.deepEqual(bag, { platform: 0, lamp: 1 });
+});
+
+test('invalid replacement preserves terrain, machinery, and all kit counts', () => {
+  const world = new World('unsafe-replacement');
+  const factory = new Factory();
+  const bag = { platform: 1, block: 1, crate: 1 };
+  assert.equal(factory.place('platform', -8, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('crate', -7, -1, 1, world, bag).ok, true);
+  const original = world.snapshot();
+  const machinery = factory.snapshot();
+  const stock = { ...bag };
+
+  const machine = factory.replacementPreview('block', -7, -1, world, bag);
+  assert.equal(machine.ok, false);
+  assert.equal(machine.important, true);
+  assert.equal(machine.object.id, 'crate');
+  assert.equal(factory.replaceTile('block', -7, -1, world, bag).ok, false);
+  assert.equal(factory.replaceTile('block', -6, -1, world, bag).ok, false);
+  assert.equal(factory.replaceTile('block', -6, 0, world, bag).ok, false);
+  assert.equal(factory.replaceTile('block', 2, -1, world, bag).ok, false);
+  assert.equal(factory.remove(2, -1, bag, world).ok, false);
+  assert.equal(factory.replaceTile('crate', -8, -1, world, { crate: 1 }).ok, false);
+  assert.equal(factory.replaceTile('block', -8, -1, world, {}).ok, false);
+  assert.equal(factory.replaceTile('block', -8, -1, world, { block: 1, platform: Number.MAX_SAFE_INTEGER }).ok, false);
+  const player = { x: -8 * TILE, y: -TILE, w: 12, h: 20 };
+  assert.equal(factory.replaceTile('block', -8, -1, world, bag, player).ok, false);
+
+  const readOnlyWorld = { get: (x, y) => world.get(x, y), set: () => false };
+  assert.equal(factory.replaceTile('block', -8, -1, readOnlyWorld, bag).ok, false);
+  assert.deepEqual(world.snapshot(), original);
+  assert.deepEqual(factory.snapshot(), machinery);
+  assert.deepEqual(bag, stock);
+});
+
+test('expanded foreground kits place and dismantle without creating machinery', () => {
+  const world = new World('construction-catalogue');
+  const factory = new Factory();
+  for (const id of ['stone_block', 'concrete_block', 'steel_block', 'glass_block', 'wood_platform', 'stone_platform',
+    'steel_catwalk', 'reinforced_wall', 'industrial_floor', 'support_beam']) {
+    const build = BUILD[id];
+    const bag = { [id]: 1 };
+    assert.equal(factory.place(id, -8, -1, 1, world, bag).ok, true, id);
+    assert.equal(world.get(-8, -1), build.tile);
+    assert.equal(constructionKitForTile(build.tile), build);
+    assert.equal(factory.at(-8, -1), undefined);
+    assert.equal(factory.remove(-8, -1, bag, world).build, build);
+    assert.equal(world.get(-8, -1), MAT.AIR);
+    assert.equal(bag[id], 1);
+  }
+});
+
+test('ramp direction and open doors preserve static kit ownership', () => {
+  const world = new World('ramp-and-door');
+  const factory = new Factory();
+  const bag = { vehicle_ramp: 1, door: 1, stone_block: 1 };
+  assert.equal(factory.preview('vehicle_ramp', -8, -1, -1, world, bag).tile, MAT.RAMP_LEFT);
+  assert.equal(factory.place('vehicle_ramp', -8, -1, -1, world, bag).ok, true);
+  assert.equal(world.get(-8, -1), MAT.RAMP_LEFT);
+  assert.equal(bag.vehicle_ramp, 0);
+  assert.equal(factory.replaceTile('vehicle_ramp', -8, -1, world, bag, null, 1).reorienting, true);
+  assert.equal(world.get(-8, -1), MAT.RAMP_RIGHT);
+  assert.equal(bag.vehicle_ramp, 0);
+
+  assert.equal(factory.replaceTile('door', -8, -1, world, bag).ok, true);
+  assert.equal(bag.vehicle_ramp, 1);
+  assert.equal(world.get(-8, -1), MAT.DOOR_CLOSED);
+  assert.equal(world.set(-8, -1, MAT.DOOR_OPEN), true);
+  assert.equal(constructionKitForTile(MAT.DOOR_OPEN), BUILD.door);
+  assert.equal(factory.replaceTile('stone_block', -8, -1, world, bag).previous, BUILD.door);
+  assert.equal(bag.door, 1);
+
+  assert.ok(factory.place('door', -7, -1, 1, world, bag).ok);
+  assert.ok(world.set(-7, -1, MAT.DOOR_OPEN));
+  assert.equal(factory.remove(-7, -1, bag, world).build, BUILD.door);
+  assert.equal(bag.door, 1);
+});
+
+test('a background wall shares a cell with foreground construction and removes by layer', () => {
+  const world = new World('decorative-layer');
+  const factory = new Factory();
+  const bag = { background_wall: 2, steel_block: 1, crate: 1 };
+  assert.equal(factory.place('steel_block', -8, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('background_wall', -8, -1, 1, world, bag).ok, true);
+  assert.equal(factory.place('background_wall', -8, -1, 1, world, bag).ok, false);
+  assert.equal(world.get(-8, -1), MAT.STEEL_BLOCK);
+  assert.equal(world.getBackground(-8, -1), MAT.BACKGROUND_WALL);
+  assert.equal(factory.remove(-8, -1, bag, world).layer, 'foreground');
+  assert.equal(world.getBackground(-8, -1), MAT.BACKGROUND_WALL);
+
+  assert.equal(factory.place('crate', -8, -1, 1, world, bag).ok, true);
+  assert.equal(factory.removalPreview(-8, -1, world, { background: true }).layer, 'background');
+  assert.equal(factory.remove(-8, -1, bag, world, { background: true }).layer, 'background');
+  assert.equal(factory.at(-8, -1).id, 'crate');
+  assert.equal(factory.remove(-8, -1, bag, world, { background: true }).ok, false);
+  assert.equal(world.getBackground(-8, -1), MAT.AIR);
+  assert.equal(bag.background_wall, 2);
+
+  assert.equal(factory.place('background_wall', -9, -1, 1, world, bag).ok, true);
+  assert.equal(factory.remove(-9, -1, bag, world).layer, 'background');
+  assert.throws(() => validateFactorySnapshot([{ id: 'background_wall', x: -9, y: -1, dir: 1 }]), /footprint/i);
 });
 
 test('multi-cell placement respects terrain, world boundaries and inventory', () => {

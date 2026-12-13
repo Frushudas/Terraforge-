@@ -3,7 +3,9 @@ import { BUILD, resourceInfo, validateFactorySnapshot } from './industry.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS, PowerNetwork } from './power.js';
 import { TECHNOLOGIES, decodeReadingCode, upgradeLegacyUnlocks } from './research.js';
 import { PICKS } from './town.js';
-import { CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isCalendarDate } from './world.js';
+import {
+  CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isCalendarDate, isForegroundEdit,
+} from './world.js';
 
 export const SAVE_VERSION = 5;
 export const GAME_VERSION = '1.1.0';
@@ -87,11 +89,10 @@ function quakeHistory(source, generation, lastEarthquakeAt) {
   return events;
 }
 
-function chunkEdits(value, reinforcement = false) {
-  const field = reinforcement ? 'terrain reinforcement' : 'terrain edits';
+function chunkEdits(value, field, accepts) {
   if (!Array.isArray(value)) invalid(field);
   const visited = new Set();
-  return value.map(chunk => {
+  return Array.from(value, chunk => {
     if (!Array.isArray(chunk) || chunk.length !== 2) invalid(field);
     const [key, entries] = chunk;
     if (typeof key !== 'string' || !/^-?\d+,-?\d+$/.test(key) || !Array.isArray(entries) || visited.has(key)) {
@@ -101,16 +102,14 @@ function chunkEdits(value, reinforcement = false) {
     if (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cy * CHUNK_SIZE) || key !== `${cx},${cy}`) invalid(field);
     visited.add(key);
     const used = new Set();
-    return [key, entries.map(change => {
+    return [key, Array.from(entries, change => {
       if (!Array.isArray(change) || change.length !== 2) invalid(field);
       const [index, id] = change;
       if (!Number.isInteger(index) || index < 0 || index >= CHUNK_SIZE ** 2 || used.has(index)) invalid(field);
       const x = cx * CHUNK_SIZE + index % CHUNK_SIZE;
       const y = cy * CHUNK_SIZE + Math.floor(index / CHUNK_SIZE);
       if (x < -WORLD_HALF_WIDTH || x >= WORLD_HALF_WIDTH || y >= WORLD_DEPTH) invalid(field);
-      if (reinforcement) {
-        if (!Number.isInteger(id) || id < 1 || id > 5 || y > REINFORCEMENT_LIMIT) invalid(field);
-      } else if (!Number.isInteger(id) || id === MAT.BEDROCK || !MATERIALS[id]) invalid(field);
+      if (!accepts(id, y)) invalid(field);
       used.add(index);
       return [index, id];
     })];
@@ -157,6 +156,8 @@ function validateFields(input, legacy) {
   if (mapFacing !== -1 && mapFacing !== 1) invalid('player direction');
   const controls = settings.controls ?? (legacy ? 'auto' : undefined);
   const sound = settings.sound ?? (legacy ? true : undefined);
+  const background = world.background === undefined ? [] :
+    chunkEdits(world.background, 'background wall edits', id => id === MAT.BACKGROUND_WALL);
   if (!CONTROLS.includes(controls)) invalid('control mode');
   if (typeof sound !== 'boolean') invalid('sound setting');
   return {
@@ -168,8 +169,10 @@ function validateFields(input, legacy) {
       nextEarthquakeAt,
       lastEarthquakeAt,
       events: quakeHistory(world.events, generation, lastEarthquakeAt),
-      edits: chunkEdits(world.edits ?? (legacy ? [] : undefined)),
-      reinforced: chunkEdits(world.reinforced ?? [], true),
+      edits: chunkEdits(world.edits ?? (legacy ? [] : undefined), 'terrain edits', isForegroundEdit),
+      reinforced: chunkEdits(world.reinforced ?? [], 'terrain reinforcement',
+        (tier, y) => Number.isInteger(tier) && tier >= 1 && tier <= 5 && y <= REINFORCEMENT_LIMIT),
+      ...(background.length ? { background } : {}),
     },
     player: {
       x: range(player.x, -WORLD_HALF_WIDTH * TILE, WORLD_HALF_WIDTH * TILE, 'player horizontal position'),
@@ -320,21 +323,66 @@ function validateLinks(source, anchors) {
   return links;
 }
 
-function validateTransit(source, anchors, rig) {
+function validateShafts(source, factory) {
+  if (!Array.isArray(source)) invalid('lift shafts');
+  const stationDepths = new Map();
+  for (const { id, x, y } of factory) {
+    if (!own(LIFTS, id)) continue;
+    const key = `${id},${x}`;
+    if (!stationDepths.has(key)) stationDepths.set(key, []);
+    stationDepths.get(key).push(y);
+  }
+  const seen = new Set();
+  return Array.from(source, entry => {
+    const { id, x, topY, bottomY, floor } = record(entry, 'lift shaft');
+    const model = typeof id === 'string' && own(LIFTS, id) ? LIFTS[id] : null;
+    if (!model) invalid('lift shaft model');
+    tilePoint({ x, y: topY }, 'lift shaft top');
+    tilePoint({ x, y: bottomY }, 'lift shaft bottom');
+    const key = `${id},${x}`;
+    if (seen.has(key) || topY > bottomY || x + model.w > WORLD_HALF_WIDTH || bottomY + model.h > WORLD_DEPTH ||
+      !stationDepths.get(key)?.some(y => y >= topY && y <= bottomY)) {
+      invalid('lift shaft rails');
+    }
+    seen.add(key);
+    return { id, x, topY, bottomY, floor: range(floor, (topY + model.h) * TILE, (bottomY + model.h) * TILE, 'lift platform position') };
+  });
+}
+
+function validateTransit(source, anchors, shafts, vehicles, mounted) {
   if (source === null || source === undefined) return null;
   const { x, fromY, toY } = record(source, 'shaft trip');
   const from = tilePoint({ x, y: fromY }, 'shaft trip source');
   const to = tilePoint({ x, y: toY }, 'shaft trip destination');
   const lift = anchors.get(tileKey(from));
   if (fromY === toY || !own(LIFTS, lift) || lift !== anchors.get(tileKey(to))) invalid('shaft trip anchors');
-  if (rig && VEHICLES[rig.id].width > LIFTS[lift].capacity) invalid('shaft trip vehicle capacity');
-  return { x, fromY, toY };
+  if (shafts && !shafts.some(({ id, x: shaftX, topY, bottomY }) =>
+    id === lift && shaftX === x && topY <= Math.min(fromY, toY) && bottomY >= Math.max(fromY, toY))) {
+    invalid('shaft trip rails');
+  }
+  const trip = { x, fromY, toY };
+  for (const field of ['call', 'passenger', 'paused', 'align']) {
+    if (!own(source, field)) continue;
+    if (typeof source[field] !== 'boolean') invalid('shaft trip controls');
+    trip[field] = source[field];
+  }
+  if (own(source, 'riders')) {
+    if (!Array.isArray(source.riders)) invalid('shaft trip riders');
+    const riders = new Set(source.riders);
+    if (riders.size !== source.riders.length || [...riders].some(index =>
+      !Number.isSafeInteger(index) || index < 0 || index >= vehicles.length)) invalid('shaft trip riders');
+    trip.riders = [...riders];
+  }
+  const riders = trip.riders ?? (mounted === null ? [] : [mounted]);
+  if (riders.some(index => VEHICLES[vehicles[index].id].width > LIFTS[lift].capacity)) invalid('shaft trip vehicle capacity');
+  return trip;
 }
 
 function validateInfrastructure(source = {
   initialized: false, links: [], cells: [], handCell: null, charging: [], transit: null,
 }, factory, vehicles, mounted) {
-  const { initialized, links: sourceLinks, cells: sourceCells, handCell, charging: sourceCharging = [], transit } =
+  const { initialized, links: sourceLinks, cells: sourceCells, handCell, charging: sourceCharging = [],
+    shafts: sourceShafts, transit } =
     record(source, 'infrastructure');
   if (typeof initialized !== 'boolean') invalid('infrastructure initialization');
   if (!Array.isArray(sourceLinks)) invalid('power links');
@@ -342,6 +390,7 @@ function validateInfrastructure(source = {
   if (!Array.isArray(sourceCharging)) invalid('charging jobs');
   const anchors = new Map(factory.map(machine => [tileKey(machine), machine.id]));
   const links = validateLinks(sourceLinks, anchors);
+  const shafts = sourceShafts === undefined ? undefined : validateShafts(sourceShafts, factory);
   const batteryModels = new Map();
   const cells = Array.from(sourceCells, value => {
     const { id, type, charge } = record(value, 'battery cell');
@@ -372,7 +421,8 @@ function validateInfrastructure(source = {
     queued.add(key);
     return { x, y, cell };
   });
-  return { initialized, links, cells, handCell, charging, transit: validateTransit(transit, anchors, vehicles[mounted]) };
+  return { initialized, links, cells, handCell, charging, ...(shafts === undefined ? {} : { shafts }),
+    transit: validateTransit(transit, anchors, shafts, vehicles, mounted) };
 }
 
 function validateCurrent(input) {

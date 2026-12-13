@@ -83,6 +83,33 @@ test('world and preferences survive storage reload and a portable transfer', asy
   assert.equal(new World(restored.world.seed, restored.world).get(4, 0), MAT.AIR);
 });
 
+test('construction layers round-trip and wrong-layer terrain IDs cannot replace a save', async () => {
+  const plain = snapshot();
+  assert.equal('background' in validateSave(plain).world, false);
+
+  const world = new World(plain.world.seed, plain.world);
+  assert.equal(world.set(-33, -2, MAT.DOOR_OPEN), true);
+  assert.equal(world.setBackground(-33, -2, MAT.BACKGROUND_WALL), true);
+  const store = openStore();
+  const saved = await store.save({ ...plain, world: world.snapshot() });
+  const portable = await store.export();
+  const imported = await openStore().import(portable.text);
+  assert.deepEqual(imported, saved);
+  const restored = new World(imported.world.seed, imported.world);
+  assert.equal(restored.get(-33, -2), MAT.DOOR_OPEN);
+  assert.equal(restored.getBackground(-33, -2), MAT.BACKGROUND_WALL);
+
+  for (const invalidLayers of [
+    { background: [['0,0', [[0, MAT.STEEL_BLOCK]]]] },
+    { background: [['0,0', [[0, MAT.AIR]]]] },
+    { background: [['0,0', [[0, MAT.BACKGROUND_WALL], [0, MAT.BACKGROUND_WALL]]]] },
+    { edits: [['0,0', [[0, MAT.BACKGROUND_WALL]]]] },
+  ]) {
+    await assert.rejects(store.import({ ...saved, world: { ...saved.world, ...invalidLayers } }), { code: 'invalid-save' });
+    assert.deepEqual(await store.load(), saved);
+  }
+});
+
 test('legacy validation and migration retain the unmodified original save', async () => {
   const storage = memoryStorage();
   const store = openStore(storage);
@@ -606,6 +633,28 @@ test('Deepworks infrastructure, exact battery charges, and shaft travel survive 
   assert.deepEqual(await store.save(state), state);
   assert.deepEqual(await openStore(storage).load(), state);
   assert.deepEqual(await openStore().import((await store.export()).text), state);
+});
+
+test('lift rail extensions and the exact platform position survive save transfer', async () => {
+  const state = poweredSnapshot();
+  const shaft = { id: 'lift_atlas', x: 13, topY: -9, bottomY: 28, floor: 144.375 };
+  state.infrastructure.shafts = [shaft];
+  state.infrastructure.transit = null;
+  const store = openStore();
+  assert.deepEqual(await store.save(state), state);
+  const portable = await store.export();
+  assert.deepEqual((await openStore().import(portable.text)).infrastructure.shafts, [shaft]);
+  assert.equal('shafts' in validateSave(poweredSnapshot()).infrastructure, false);
+
+  for (const shafts of [
+    null, [shaft, shaft], [{ ...shaft, id: 'constructor' }], [{ ...shaft, x: 12 }],
+    [{ ...shaft, topY: 16 }], [{ ...shaft, bottomY: 1200 }], [{ ...shaft, bottomY: -10 }],
+    [{ ...shaft, floor: 696.01 }], [{ ...shaft, floor: -192.01 }], [{ ...shaft, floor: Infinity }],
+  ]) {
+    const invalid = { ...state, infrastructure: { ...state.infrastructure, shafts } };
+    await assert.rejects(store.import(invalid), { code: 'invalid-save' });
+    assert.deepEqual(await store.load(), state);
+  }
 });
 
 test('invalid Deepworks references and incompatible batteries cannot replace a save', async () => {
