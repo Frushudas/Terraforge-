@@ -1,5 +1,5 @@
 import { TILE, MAT, MATERIALS } from './world.js';
-import { BUILD, resourceInfo } from './industry.js';
+import { BUILD, droneFlight, resourceInfo } from './industry.js';
 import { VEHICLES } from './equipment.js';
 import { BATTERIES, CABLES } from './power.js';
 
@@ -990,7 +990,14 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null, infrastruc
   rect(ctx, x + 4, top + 4, 2, 2, working ? '#e5c27d' : '#655e53');
   rect(ctx, x + w - 6, top + 4, 2, 2, working ? '#b0d7a2' : '#55534a');
 
-  if (build.kind === 'charger') {
+  if (build.kind === 'drone') {
+    rect(ctx, x + 7, top + 6, w - 14, h - 13, '#324349');
+    rect(ctx, x + 9, top + 7, w - 18, 2, '#769591');
+    rect(ctx, x + 9, bottom - 6, w - 18, 1, '#b8c5a5');
+    rect(ctx, x + 7, top + 7, 3, h - 15, '#77918a');
+    rect(ctx, x + w - 10, top + 7, 3, h - 15, '#77918a');
+    if (machine.drone) rect(ctx, cx - 3, top + 5, 6, 2, working ? '#c1e39e' : '#bc9566');
+  } else if (build.kind === 'charger') {
     drawCharger(ctx, machine, x, y, w, h, infrastructure);
   } else if (build.kind === 'miner') {
     rect(ctx, cx - 4, top - 2, 8, h - 6, '#415456');
@@ -1047,6 +1054,34 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null, infrastruc
       rect(ctx, cx + end, cy - 4, 3, 11, '#b2bdbe');
       rect(ctx, cx + end, cy - 8, 3, 3, '#4c626b');
     }
+  }
+}
+
+function drawMiningDrone(ctx, flight, active, clock) {
+  const x = Math.round(flight.x);
+  const y = Math.round(flight.y);
+  const cutting = active && flight.phase === 'cutting';
+  if (cutting) {
+    stroke(ctx, [[x, y + 3], [flight.targetX, flight.targetY]], 'rgba(227,177,106,.64)', 2);
+    const phase = clock * 14;
+    for (let i = 0; i < 3; i++) {
+      const angle = phase + i * ROTATION / 3;
+      const reach = 2 + i * 2;
+      rect(ctx, Math.round(flight.targetX + Math.cos(angle) * reach),
+        Math.round(flight.targetY + Math.sin(angle) * reach), 1, 1, '#eec98c');
+    }
+  }
+  polygon(ctx, [[x - 6, y - 3], [x + 5, y - 3], [x + 8, y], [x + 5, y + 3], [x - 5, y + 3], [x - 8, y]], '#27373c');
+  rect(ctx, x - 5, y - 2, 10, 4, '#768f89');
+  rect(ctx, x - 3, y - 2, 6, 1, '#c2cba8');
+  rect(ctx, x - 2, y, 4, 2, cutting ? '#eecb8e' : '#b0dec7');
+  const blade = active ? Math.floor(clock * 28) % 3 : 0;
+  rect(ctx, x - 9 + blade, y - 4, 4, 1, '#a8ba9c');
+  rect(ctx, x + 6 - blade, y - 4, 4, 1, '#a8ba9c');
+  if (flight.cargo) {
+    rect(ctx, x - 3, y + 3, 1, 4, '#677d76');
+    rect(ctx, x + 2, y + 3, 1, 4, '#677d76');
+    drawFreight(ctx, x - 3, y + 5, resourceInfo(flight.cargo));
   }
 }
 
@@ -1158,6 +1193,63 @@ function drawHandDrill(ctx, x, y, width = 1, phase) {
   ctx.restore();
 }
 
+function drawBoreHead(ctx, length, radius, phase) {
+  polygon(ctx, [[-7, -radius + 5], [length - 4, -radius], [length + 4, -radius + 4],
+    [length + 4, radius - 4], [length - 4, radius], [-7, radius - 5]], '#3c4748');
+  rect(ctx, -5, -radius + 6, length, 2, '#829094');
+  rect(ctx, -4, radius - 8, length - 1, 2, '#596c71');
+  rect(ctx, -5, -radius + 9, 3, radius * 2 - 18, '#b48f63');
+
+  ctx.save();
+  ctx.translate(length - 1, 0);
+  ctx.scale(.51, 1);
+  for (const [size, pigment] of [[radius, '#34434a'], [radius - 2, '#9ba6a2'], [radius - 5, '#46595e']]) {
+    ctx.beginPath();
+    ctx.arc(0, 0, size, 0, ROTATION);
+    ctx.fillStyle = pigment;
+    ctx.fill();
+  }
+  for (let tooth = 0; tooth < 9; tooth++) {
+    const angle = phase + tooth * ROTATION / 9;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const inner = tooth % 2 ? 5 : 8;
+    stroke(ctx, [[cos * inner, sin * inner], [cos * (radius - 3), sin * (radius - 3)]], '#bac0ab', 2.4);
+    rect(ctx, cos * (radius - 7) - 1.5, sin * (radius - 7) - 1.5, 3, 3, '#ceaa74');
+  }
+  rect(ctx, -3, -3, 6, 6, '#2d3e42');
+  rect(ctx, -1, -1, 2, 2, '#d7c8a7');
+  ctx.restore();
+}
+
+function drawLaserHead(ctx, length, height, active) {
+  polygon(ctx, [[-7, -height], [length - 3, -height], [length + 1, -height + 3],
+    [length + 1, height - 3], [length - 3, height], [-7, height]], '#43585a');
+  rect(ctx, -4, 2 - height, length + 1, 2, '#9fb7aa');
+  rect(ctx, -2, height - 4, length, 2, '#516b69');
+  rect(ctx, length - 4, 3 - height, 3, height * 2 - 6, '#263c40');
+  rect(ctx, length - 1, -3, 3, 6, active ? '#d2ffed' : '#779c92');
+  rect(ctx, length, -2, 2, 4, active ? '#f5fff0' : '#a9c5af');
+}
+
+function drawLaserBeam(ctx, rig, mount, originX, originY, facing, length) {
+  const target = rig.laserTarget;
+  if (!rig.laserOn || !target) return;
+  const end = [((target.tx + .5) * TILE - originX) * facing, (target.ty + .5) * TILE - originY];
+  const forwardX = Math.cos(mount.angle);
+  const forwardY = Math.sin(mount.angle);
+  const projection = (end[0] - mount.x) * forwardX + (end[1] - mount.y) * forwardY;
+  const muzzle = clamp(projection - 1, 0, length + 1);
+  const start = [mount.x + forwardX * muzzle, mount.y + forwardY * muzzle];
+  const intensity = .64 + Math.sin((rig.drillPhase ?? 0) * 2) * .17;
+  stroke(ctx, [start, end], `rgba(119,239,210,${intensity * .36})`, 7);
+  stroke(ctx, [start, end], `rgba(165,247,213,${intensity})`, 3);
+  stroke(ctx, [start, end], '#ebffdf');
+  rect(ctx, end[0] - 2, end[1] - 2, 4, 4, '#eaffbe');
+  rect(ctx, end[0] - 5, end[1], 10, 1, '#b3e8b3');
+  rect(ctx, end[0], end[1] - 4, 1, 8, '#b3e8b3');
+}
+
 function drawRig(ctx, rig, model, occupied) {
   const x = Math.round(rig.x);
   const y = Math.round(rig.y);
@@ -1172,8 +1264,9 @@ function drawRig(ctx, rig, model, occupied) {
   const cabX = Math.floor(w * (longFrame ? .32 : .24));
   const cabW = Math.floor(w * (armored ? .35 : .33));
   const cabH = Math.floor(h * (longFrame ? .48 : .45));
+  const originX = x + (facing < 0 ? w : 0);
   ctx.save();
-  ctx.translate(x + (facing < 0 ? w : 0), y);
+  ctx.translate(originX, y);
   ctx.scale(facing, 1);
 
   if (rig.grounded) rect(ctx, -2, h - 1, w + 4, 2, 'rgba(23,29,25,.48)');
@@ -1226,10 +1319,31 @@ function drawRig(ctx, rig, model, occupied) {
   rect(ctx, w - 8, hood + 1, 4, 3, occupied ? '#fee2a4' : '#b5a47a');
 
   const faceDown = rig.drillDirection === 'down';
+  const diagonal = rig.drillDiagonal;
+  const boring = rig.id === 'tunnel_borer';
+  const cuttingRadius = boring ? Math.floor(model.cutHeight * .42) : 0;
+  const mount = {
+    x: diagonal ? w - 5 : faceDown ? Math.floor(w * .66) : w - 3,
+    y: boring ? h - model.cutHeight / 2 : diagonal ? Math.floor(h * .83) : faceDown ? h - 1 : Math.floor(h * .6),
+    angle: diagonal ? Math.PI / 4 : faceDown ? Math.PI / 2 : 0,
+  };
+  const nose = Math.max(8, Math.floor(w * .21));
+  const phase = rig.drillPhase ?? 0;
+  if (model.laser) drawLaserBeam(ctx, rig, mount, originX, y, facing, nose * .72);
+  if (boring) {
+    stroke(ctx, [[w - 24, h * .53], [w - 10, mount.y + cuttingRadius * .45], [w - 3, mount.y]], '#3f5054', 7);
+    stroke(ctx, [[w - 23, h * .52], [w - 9, mount.y + cuttingRadius * .43], [w - 3, mount.y]], '#849493', 2);
+  }
   ctx.save();
-  ctx.translate(faceDown ? Math.floor(w * .66) : w - 3, faceDown ? h - 1 : Math.floor(h * .6));
-  if (faceDown) ctx.rotate(Math.PI / 2);
-  drawCutter(ctx, Math.max(8, Math.floor(w * .21)), Math.max(4, Math.floor(h * .17)), rig.drillPhase ?? 0);
+  ctx.translate(mount.x, mount.y);
+  if (mount.angle) ctx.rotate(mount.angle);
+  if (model.laser) {
+    drawLaserHead(ctx, nose * .72, Math.max(6, Math.floor(h * .14)), rig.laserOn);
+  } else if (boring) {
+    drawBoreHead(ctx, nose * .68, cuttingRadius, phase);
+  } else {
+    drawCutter(ctx, nose, Math.max(4, Math.floor(h * .17)), phase);
+  }
   ctx.restore();
   ctx.restore();
 }
@@ -1591,10 +1705,27 @@ export class Renderer {
     drawCracks(ctx, game.mining);
     for (const rig of game.vehicles ?? []) {
       const model = VEHICLES[rig.id];
-      if (!model || rig.x > bounds.right + TILE || rig.x + rig.width < bounds.left - TILE
-        || rig.y > bounds.bottom + TILE || rig.y + rig.height < bounds.top - TILE) continue;
+      const target = rig.laserOn && rig.laserTarget;
+      const beamX = target ? (target.tx + .5) * TILE : rig.x;
+      const beamY = target ? (target.ty + .5) * TILE : rig.y;
+      const pad = rig.id === 'tunnel_borer' ? TILE * 2 : TILE;
+      if (!model || Math.min(rig.x, beamX) > bounds.right + pad || Math.max(rig.x + rig.width, beamX) < bounds.left - pad
+        || Math.min(rig.y, beamY) > bounds.bottom + pad || Math.max(rig.y + rig.height, beamY) < bounds.top - pad) continue;
       for (const work of rig.work ?? []) drawCracks(ctx, work);
       drawRig(ctx, rig, model, rig === rider);
+      if (target) lights.push({ x: beamX, y: beamY, radius: 36, power: .55 });
+    }
+    const droneRange = (BUILD.mining_drone.reach + BUILD.mining_drone.w) * TILE;
+    const nearbyDocks = factoryObjectsNear(game.factory, {
+      left: bounds.left - droneRange, right: bounds.right + droneRange,
+      top: bounds.top - droneRange, bottom: bounds.bottom + droneRange,
+    });
+    for (const machine of nearbyDocks) {
+      if (!machine.drone || BUILD[machine.id]?.kind !== 'drone') continue;
+      const flight = droneFlight(machine);
+      if (!flight || flight.x < bounds.left - 16 || flight.x > bounds.right + 16
+        || flight.y < bounds.top - 16 || flight.y > bounds.bottom + 16) continue;
+      drawMiningDrone(ctx, flight, machine.active, clock);
     }
     if (!rider) {
       const action = game.player.mining ? game.mining : null;

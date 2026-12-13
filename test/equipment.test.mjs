@@ -55,15 +55,17 @@ function assertVehicleClear(vehicle, world) {
   }
 }
 
-test('the published rig catalogue preserves existing chassis and adds Leviathan', () => {
+test('the published rig catalogue preserves legacy chassis dimensions and adds specialist rigs', () => {
   assert.deepEqual(Object.values(VEHICLES).map(({ id, name, cost, width, height, batteryTier }) =>
     [id, name, cost, width, height, batteryTier]), [
-    ['mini', 'Muncher MK I', 150_000, 42, 23, 1],
-    ['muncher', 'Muncher MK II', 450_000, 52, 32, 1],
-    ['heavy', 'Burrower', 1_200_000, 62, 42, 2],
+    ['mini', 'Mini Monster', 150_000, 42, 23, 1],
+    ['muncher', 'Twin-Head Miner', 450_000, 52, 32, 1],
+    ['heavy', 'Heavy Miner', 1_200_000, 62, 42, 2],
     ['industrial', 'Rockjaw', 3_500_000, 72, 52, 2],
-    ['deep', 'Behemoth', 12_000_000, 84, 61, 2],
+    ['tunnel_borer', 'Tunnel Borer', 6_800_000, 94, 49, 2],
+    ['deep', 'Industrial Excavator', 12_000_000, 84, 61, 2],
     ['leviathan', 'Leviathan', 50_000_000, 98, 69, 3],
+    ['laser_miner', 'Laser Miner', 125_000_000, 90, 55, 3],
     ['earthbreaker', 'Worldeater', 250_000_000, 110, 77, 3],
   ]);
 });
@@ -252,6 +254,63 @@ test('Worldeater needs an experimental bit to excavate grade-nine minerals', () 
   for (let i = 0; i < 60; i++) stepVehicle(vehicle, input, frame, world);
   assert.ok(vehicle.cargo.chronium > 0);
   assert.ok(vehicle.bitWear > 0);
+});
+
+test('the Tunnel Borer cuts a four-tile horizontal service tunnel and leaves the floor', () => {
+  const world = terrain((x, y) => y >= 0 || (x >= 4 && y >= -4) ? MAT.SOFT_STONE : AIR);
+  const model = VEHICLES.tunnel_borer;
+  const vehicle = createVehicle(model.id, 0, -model.height);
+  const input = { x: 1, y: 1, mine: true };
+  stepVehicle(vehicle, input, frame, world);
+  assert.equal(vehicle.drillDirection, 'right');
+  assert.equal(vehicle.drillDiagonal, false);
+  assert.deepEqual(vehicle.work.map(cell => cell.ty), [-4, -3, -2, -1]);
+  for (let i = 0; i < 80; i++) {
+    stepVehicle(vehicle, input, frame, world);
+    assertVehicleClear(vehicle, world);
+    assert.ok(Math.abs(vehicle.y + vehicle.height) < 0.05);
+  }
+  assert.ok(vehicle.x > TILE * 2);
+  assert.equal(world.get(4, -4), AIR);
+  assert.equal(world.get(4, 0), MAT.SOFT_STONE);
+});
+
+test('the Laser Miner pulses at one real exposed cell and draws the high cutter load', () => {
+  const world = terrain((x, y) => y >= 0 ? MAT.DIRT : x >= 5 ? MAT.CHRONIUM : AIR);
+  const model = VEHICLES.laser_miner;
+  const vehicle = createVehicle(model.id, 0, -model.height);
+  let spent = 0;
+  const hooks = { useEnergy: amount => { spent += amount; return true; } };
+  const pulse = 1 / 120;
+  const input = { mine: true };
+  stepVehicle(vehicle, input, pulse, world, hooks);
+  assert.equal(vehicle.laserOn, true);
+  assert.equal(vehicle.laserTarget.tx, 5);
+  assert.equal(vehicle.laserTarget.materialId, MAT.CHRONIUM);
+  assert.equal(vehicle.work.length, 1);
+  assert.ok(vehicle.laserTarget.progress > 0 && vehicle.laserTarget.progress < 1);
+  assert.ok(Math.abs(spent - model.cutEnergy * pulse) < 1e-10);
+  assert.equal(world.get(vehicle.laserTarget.tx, vehicle.laserTarget.ty), MAT.CHRONIUM);
+
+  const wear = vehicle.bitWear;
+  const previous = { ...vehicle.laserTarget };
+  vehicle.laserPhase = 0.75;
+  stepVehicle(vehicle, input, pulse, world, hooks);
+  assert.equal(vehicle.laserOn, false);
+  assert.deepEqual(vehicle.laserTarget, previous);
+  assert.equal(vehicle.bitWear, wear);
+  assert.ok(Math.abs(spent - model.cutEnergy * pulse * 2) < 1e-10);
+
+  for (let i = 0; i < 180; i++) {
+    stepVehicle(vehicle, { x: 1, mine: true }, frame, world, hooks);
+    assert.ok(vehicle.work.length <= 1);
+    assertVehicleClear(vehicle, world);
+  }
+  assert.ok(vehicle.cargo.chronium > 2);
+  assert.ok(vehicle.x > TILE);
+  stepVehicle(vehicle, input, frame, world, { useEnergy: () => false });
+  assert.equal(vehicle.laserOn, false);
+  assert.equal(vehicle.laserTarget, null);
 });
 
 test('scanner reports approximate signatures based on capability', () => {

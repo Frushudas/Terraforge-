@@ -46,7 +46,7 @@ export const CHARGERS = registry([
 export const LIFTS = registry([
   { id: 'lift_personnel', name: 'Basic passenger elevator', description: 'Powered passenger service in a one-tile shaft.',
     cost: 105, power: 2, rank: 1, speed: 240, w: 1, h: 1, capacity: 0 },
-  { id: 'lift_cargo', name: 'Light cargo elevator', description: 'Carries a miner or a Muncher MK I through a two-tile shaft.',
+  { id: 'lift_cargo', name: 'Light cargo elevator', description: 'Carries a miner or a Mini Monster through a two-tile shaft.',
     cost: 420, power: 4, rank: 2, speed: 205, w: 2, h: 1, capacity: 42 },
   { id: 'lift_industrial', name: 'Industrial elevator', description: 'Carries mid-size rigs in a three-tile shaft.',
     cost: 1800, power: 5, rank: 3, speed: 215, w: 3, h: 1, capacity: 66 },

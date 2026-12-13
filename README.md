@@ -51,7 +51,9 @@ Production advances during active play. It pauses while the game is paused, hidd
 
 ## Drive a mining rig
 
-Visit **Rig Works** in Rustwater to buy a mining rig. Approach a parked rig, use **Interact**, and select **Enter rig**. Steer while holding Mine to cut through terrain. Use Down with Mine to excavate a shaft. The articulated rigs can cut diagonally. Use **Interact** to exit and **Unload cargo** to move material into your pack.
+Visit **Rig Works** in Rustwater to buy a mining rig. Use **Interact** next to one and select **Enter rig**. Steer while holding Mine to cut horizontally. Use Down with Mine to descend, or steer while descending on an articulated rig. Tunnel Borer cuts broad horizontal service tunnels. Laser Miner concentrates power on a single deposit.
+
+The **Machine Parts Shop** sells batteries and replacement drill bits. Use **Fit bit** at the rig or automatic miner when its installed bit wears out. Moving a rig uses its battery and leaves its bit intact.
 
 ## Power equipment and lifts
 
@@ -75,7 +77,7 @@ After a quake, open **Pause → Recovery** and choose **Recover all** to return 
 
 ## Research equipment
 
-Reading sessions can cover any book and take place outside Terraforge. Paste the reward code into **Pause → Redeem Code** to receive Research Points. Visit the **Research Center** east of Rig Works to spend points on licences. Use the **Upgrade Catalogue** to compare requirements and locate equipment, then buy unlocked items with Credits. [Reading code generation](./READING_CODES.md)
+One completed chapter of any book earns 100 Research Points. Paste the chapter code into **Pause → Redeem Code**. Visit the **Research Center** east of Rig Works to unlock equipment licences. Each licence lists the seller and Credits price, and some late licences also require mineral samples. [Reading code generation](./READING_CODES.md)
 
 The source registries list equipment, construction kits, power hardware, and research requirements. [Equipment](./js/equipment.js) · [Industrial kits](./js/industry.js) · [Power](./js/power.js) · [Research](./js/research.js)
 

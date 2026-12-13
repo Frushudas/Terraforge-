@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DRILL_BITS } from '../js/equipment.js';
-import { BUILD, Factory, acceptsMaterial, constructionKitForTile, minerBitStatus, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
+import { BUILD, Factory, acceptsMaterial, constructionKitForTile, droneFlight, minerBitStatus, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
 import { CHARGERS, LIFTS, PowerNetwork } from '../js/power.js';
 import { SHOPS, quoteSale } from '../js/town.js';
 import { MAT, MATERIALS, ORE_PROFILES, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
@@ -606,7 +606,7 @@ test('every expansion ore flows through all three processors and sells at the ex
 
 test('nine miner tiers progress to full depth while preserving legacy positions', () => {
   const ids = ['miner', 'miner_mk2', 'burrow', 'badger', 'rockjaw_miner', 'stonebreaker', 'leviathan_miner', 'abyss', 'miner_mk3'];
-  const tiers = Object.values(BUILD).filter(build => build.kind === 'miner');
+  const tiers = Object.values(BUILD).filter(build => build.kind === 'miner' && !build.selective);
   assert.deepEqual(tiers.map(miner => miner.id), ids);
   for (let index = 1; index < tiers.length; index++) {
     assert.ok(tiers[index].maxDepth > tiers[index - 1].maxDepth);
@@ -648,6 +648,71 @@ test('advanced extraction needs a valid cable rank and legacy machines keep loca
   advance(factory, world, 2, undefined, { network });
   assert.equal(world.get(to.x, 0), MAT.AIR);
   assert.ok(factory.at(to.x, to.y).output.includes('copper'));
+});
+
+test('a selective miner hauls the chosen exposed ore and stops at intervening material', () => {
+  const world = new World('selective-extraction');
+  const factory = new Factory();
+  const network = new PowerNetwork();
+  const bag = { selective_miner: 1, generator: 1, coal: 1, bit_reinforced: 1 };
+  assert.ok(world.set(-8, 0, MAT.COPPER));
+  assert.ok(world.set(-8, 1, MAT.DIRT));
+  assert.ok(world.set(-7, 0, MAT.DIRT));
+  assert.ok(world.set(-7, 1, MAT.IRON));
+  const gen = factory.place('generator', -11, -1, 1, world, bag).object;
+  const miner = factory.place('selective_miner', -8, -1, 1, world, bag).object;
+  assert.ok(factory.insert(gen.x, gen.y, 'coal', 1, bag).ok);
+  assert.ok(network.connect('reinforced_cable', gen, miner, factory, world).ok);
+
+  assert.ok(factory.setOreFilter(miner.x, miner.y, 'iron').ok);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(gen.fuel, 0);
+  assert.equal(world.get(-7, 0), MAT.DIRT);
+  assert.equal(world.get(-7, 1), MAT.IRON);
+  assert.equal(miner.status, 'Selected ore not exposed');
+  assert.equal(factory.setOreFilter(miner.x, miner.y, 'dirt').ok, false);
+
+  assert.ok(factory.setOreFilter(miner.x, miner.y, 'copper').ok);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(world.get(-8, 0), MAT.AIR);
+  assert.equal(world.get(-8, 1), MAT.DIRT);
+  assert.deepEqual(miner.output, ['copper']);
+  assert.equal(new Factory(factory.snapshot()).at(miner.x, miner.y).ore, 'copper');
+});
+
+test('a mining drone flies an open route and returns one real ore across a reload', () => {
+  const world = new World('drone-extraction');
+  const factory = new Factory();
+  const network = new PowerNetwork();
+  const bag = { mining_drone: 1, generator: 1, coal: 1, crate: 1 };
+  for (let x = -12; x < -4; x++) assert.ok(world.set(x, 20, MAT.AIR));
+  assert.ok(world.set(-4, 20, MAT.COPPER));
+  const gen = factory.place('generator', -11, 20, 1, world, bag).object;
+  const dock = factory.place('mining_drone', -8, 20, 1, world, bag).object;
+  assert.ok(factory.place('crate', -6, 20, 1, world, bag).ok);
+  const permit = (x, y) => x === -4 && y === 20;
+  advance(factory, world, 1, permit, { network });
+  assert.equal(world.get(-4, 20), MAT.COPPER);
+  assert.equal(dock.status, 'Needs power through rank 2 cable or better');
+
+  assert.ok(factory.insert(gen.x, gen.y, 'coal', 1, bag).ok);
+  assert.ok(network.connect('reinforced_cable', gen, dock, factory, world).ok);
+  advance(factory, world, 1, permit, { network });
+  const flight = droneFlight(dock);
+  assert.equal(flight.phase, 'cutting');
+  assert.ok(flight.x > (dock.x + BUILD.mining_drone.w) * TILE);
+  assert.equal(world.get(-4, 20), MAT.COPPER);
+  const snapshot = factory.snapshot();
+  const restored = new Factory(snapshot);
+  assert.deepEqual(droneFlight(restored.at(dock.x, dock.y)), flight);
+  const invalid = structuredClone(snapshot);
+  invalid.find(machine => machine.id === 'mining_drone').drone.target[0] += 3;
+  assert.throws(() => validateFactorySnapshot(invalid), /drone sortie/i);
+  advance(restored, world, 3, permit, { network });
+  assert.equal(world.get(-4, 20), MAT.AIR);
+  assert.deepEqual(restored.at(-6, 20).buffer, ['copper']);
+  assert.ok(restored.at(gen.x, gen.y).fuel > 0);
+  assert.equal(droneFlight(restored.at(dock.x, dock.y)), null);
 });
 
 test('chargers and lifts reserve real power only when requested', () => {

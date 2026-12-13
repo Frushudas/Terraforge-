@@ -440,16 +440,24 @@ export class UI {
     for (const field of fields) {
       const label = element('label', 'dialog-field');
       label.append(element('span', null, field.label));
-      const input = element('input');
-      input.type = field.type ?? 'text';
+      const input = element(field.options ? 'select' : 'input');
+      if (field.options) {
+        for (const { value, label } of field.options) {
+          const option = element('option', null, label);
+          option.value = value;
+          input.append(option);
+        }
+      } else {
+        input.type = field.type ?? 'text';
+        input.placeholder = field.placeholder ?? '';
+        if (Number.isInteger(field.maxLength) && field.maxLength >= 0) input.maxLength = field.maxLength;
+        input.setAttribute('autocapitalize', 'none');
+        input.autocomplete = 'off';
+        input.spellcheck = false;
+      }
       input.name = field.name;
       input.value = field.value ?? previousFields[field.name] ?? '';
-      input.placeholder = field.placeholder ?? '';
       input.required = Boolean(field.required);
-      if (Number.isInteger(field.maxLength) && field.maxLength >= 0) input.maxLength = field.maxLength;
-      input.setAttribute('autocapitalize', 'none');
-      input.autocomplete = 'off';
-      input.spellcheck = false;
       label.append(input);
       form.append(label);
     }

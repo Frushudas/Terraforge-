@@ -50,7 +50,7 @@ export const BUILD = Object.freeze(Object.fromEntries([
   }),
   kit('ladder', 'Ladder', 'ladder', '#d2ab67', 4, 'Climb a shaft with W and S.', { tile: MAT.LADDER }),
   kit('lamp', 'Work lamp', 'lamp', '#ffd466', 9, 'Mount a warm light in a tunnel.', { tile: MAT.LIGHT }),
-  kit('miner', 'Pebble', 'miner', '#d5a064', 62, 'Samples shallow ground through a small drill head.', {
+  kit('miner', 'Pebble', 'miner', '#d5a064', 62, 'A basic auto miner for shallow ground and exposed ore.', {
     rate: 1.15, capacity: 4, power: 1, hardness: 3, reach: 18, maxDepth: 160,
   }),
   kit('belt', 'Conveyor', 'belt', '#9c9b8a', 8, 'Carries one material at a time in its facing direction.', {
@@ -83,7 +83,7 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('reinforcement_5', 'Geological stabilizer', 'reinforcement', '#a6c5a6', 188, 'Stabilizes the deepest ground eligible for reinforcement.', {
     tier: 5, radius: 3, research: 40,
   }),
-  kit('miner_mk2', 'Pebble MKII', 'miner', '#d7aa79', 210, 'A wider, faster extractor for harder deposits.', {
+  kit('miner_mk2', 'Pebble MKII', 'miner', '#d7aa79', 210, 'An advanced auto miner for harder deposits and longer bores.', {
     w: 2, rate: 0.72, capacity: 8, power: 2, hardness: 5, reach: 30, maxDepth: 420, research: 9,
   }),
   kit('burrow', 'Burrow', 'miner', '#cda07d', 1_250, 'A narrow shaft rig with a longer bore and a copper feed.', {
@@ -106,6 +106,12 @@ export const BUILD = Object.freeze(Object.fromEntries([
   }),
   kit('miner_mk3', 'Worldeater', 'miner', '#e1be75', 1_800_000, 'A compact full-depth station for the deepest viable mineral seams.', {
     w: 2, h: 2, rate: 0.27, capacity: 42, power: 9, hardness: 9, reach: 84, maxDepth: 1200, minCable: 5,
+  }),
+  kit('selective_miner', 'Selective Miner', 'miner', '#93b5a2', 18_000, 'Extracts only the chosen exposed ore along its bore columns.', {
+    selective: true, w: 2, rate: 0.62, capacity: 14, power: 4, hardness: 6, reach: 28, maxDepth: 520, minCable: 2,
+  }),
+  kit('mining_drone', 'Autonomous Mining Drone', 'drone', '#82b5b5', 40_000, 'Dispatches a powered drone through open tunnels for exposed ore.', {
+    w: 2, rate: 1.35, capacity: 8, power: 4, hardness: 7, reach: 13, maxDepth: 720, minCable: 2, flightSpeed: 4.5,
   }),
   kit('belt_fast', 'Fast conveyor', 'belt', '#a7b3a5', 17, 'Moves items roughly twice as fast as a standard belt.', {
     rate: 0.16, capacity: 1, directional: true, research: 4,
@@ -236,6 +242,7 @@ const failure = reason => ({ ok: false, reason });
 const success = result => ({ ok: true, ...result });
 const unrestricted = () => true;
 const standby = () => false;
+const allowedOre = key => Boolean(ORE_PROFILES[rawMaterials.get(key)?.id]);
 const inBounds = (build, x, y) => Number.isSafeInteger(x) && Number.isSafeInteger(y) &&
   x >= -WORLD_HALF_WIDTH && x + build.w <= WORLD_HALF_WIDTH && y + build.h <= WORLD_DEPTH;
 const isShaftLadder = (tile, x, y) => tile === MAT.LADDER && x === 2 && y >= -1 && y <= 10;
@@ -261,11 +268,12 @@ function storeItems(inventory, items) {
 }
 
 function* machineItems(machines) {
-  for (const { id, buffer, output, bit, bitWear } of machines) {
+  for (const { id, buffer, output, bit, bitWear, drone } of machines) {
     yield id;
     yield* buffer;
     yield* output;
     if (bit && bitWear === 0) yield bit;
+    if (drone?.cargo) yield drone.cargo;
   }
 }
 
@@ -295,6 +303,11 @@ function makeObject(id, x, y, dir, saved = {}) {
     object.bitWear = saved.bitWear ?? 0;
     object.status = minerBitStatus(object).status ?? 'Installed';
   }
+  if (BUILD[id].selective) object.ore = saved.ore ?? null;
+  if (BUILD[id].kind === 'drone') {
+    object.drone = copyDrone(saved.drone);
+    object.surveyWait = 0;
+  }
   return object;
 }
 
@@ -310,13 +323,16 @@ function supportsInput(build, key) {
 
 function supportsOutput(build, key) {
   if (build.kind === 'miner') return rawMaterials.has(key);
+  if (build.kind === 'drone') return allowedOre(key);
   if (build.stage) return RESOURCE_PRODUCTS[key]?.stage === build.stage;
   return build.kind === 'belt' && Boolean(resourceInfo(key));
 }
 
-function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, bit, bitWear }) {
+function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, bit, bitWear, ore, drone }) {
   return { id, x, y, dir, buffer: buffer.slice(), output: output.slice(), progress, fuel, drillDepth, lane,
-    ...(BUILD[id].kind === 'miner' ? { bit, bitWear } : {}) };
+    ...(BUILD[id].kind === 'miner' ? { bit, bitWear } : {}),
+    ...(BUILD[id].selective ? { ore } : {}),
+    ...(BUILD[id].kind === 'drone' ? { drone: copyDrone(drone) } : {}) };
 }
 
 function validItems(items, capacity, accepts) {
@@ -350,6 +366,16 @@ export function minerBitStatus(machine) {
   return { bit, remaining, status };
 }
 
+function validateOreFilter(build, saved) {
+  if (!build.selective) {
+    if (Object.hasOwn(saved, 'ore')) throw new TypeError('Invalid machine ore filter.');
+    return {};
+  }
+  const { ore = null } = saved;
+  if (ore !== null && !allowedOre(ore)) throw new TypeError('Invalid machine ore filter.');
+  return { ore };
+}
+
 export function validateFactorySnapshot(snapshot) {
   if (!Array.isArray(snapshot) || snapshot.length > MAX_MACHINES) throw new TypeError('Invalid factory layout.');
   const occupied = new Set();
@@ -378,7 +404,9 @@ export function validateFactorySnapshot(snapshot) {
       }
     }
     const drill = validateMinerBit(build, saved);
-    return storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, ...drill });
+    const filter = validateOreFilter(build, saved);
+    const flight = validateDrone(build, saved, output);
+    return storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, ...drill, ...filter, ...flight });
   });
 }
 
@@ -396,7 +424,7 @@ function outputKey(build, input) {
   return RESOURCE_PRODUCTS[input]?.next;
 }
 
-function findDeposit(machine, build, world, canExcavate, bitHardness = build.hardness) {
+function findDeposit(machine, build, world, canExcavate, bitHardness = build.hardness, ore = null) {
   let blocked;
   for (let offset = 0; offset < build.w; offset++) {
     const x = machine.x + offset;
@@ -410,6 +438,10 @@ function findDeposit(machine, build, world, canExcavate, bitHardness = build.har
         blocked ??= 'Protected ground';
         break;
       }
+      if (ore && material.key !== ore) {
+        blocked ??= 'Selected ore not exposed';
+        break;
+      }
       if (!rawMaterials.has(material.key) || material.hardness > build.hardness) break;
       if (material.hardness > bitHardness) {
         blocked ??= 'Drill bit too soft';
@@ -419,6 +451,147 @@ function findDeposit(machine, build, world, canExcavate, bitHardness = build.har
     }
   }
   return blocked ? { blocked } : null;
+}
+
+function droneAnchor(machine, build) {
+  return [machine.x + (machine.dir > 0 ? build.w - 1 : 0), machine.y + build.h - 1];
+}
+
+function copyDrone(drone) {
+  if (!drone) return null;
+  const { path, target, tile, phase, distance, cut, cargo } = drone;
+  return { path: path.map(point => point.slice()), target: target.slice(), tile, phase, distance, cut, cargo };
+}
+
+function validDronePoint(point) {
+  return Array.isArray(point) && point.length === 2 && Number.isSafeInteger(point[0]) &&
+    point[0] >= -WORLD_HALF_WIDTH && point[0] < WORLD_HALF_WIDTH &&
+    Number.isSafeInteger(point[1]) && point[1] < WORLD_DEPTH;
+}
+
+function neighboringPoints(a, b) {
+  return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1;
+}
+
+function validateDrone(build, saved, output) {
+  if (build.kind !== 'drone') {
+    if (Object.hasOwn(saved, 'drone')) throw new TypeError('Invalid mining drone sortie.');
+    return {};
+  }
+  const drone = saved.drone ?? null;
+  if (drone === null) return { drone };
+  const { path, target, tile, phase, distance, cut, cargo } = drone;
+  const anchor = droneAnchor(saved, build);
+  const ore = MATERIALS[tile];
+  if (!Array.isArray(path) || !path.length || path.length > build.reach + 1 ||
+    !path.every(validDronePoint) || path[0][0] !== anchor[0] || path[0][1] !== anchor[1] ||
+    !path.every((point, index) => !index || neighboringPoints(path[index - 1], point)) ||
+    !validDronePoint(target) || !neighboringPoints(path[path.length - 1], target) ||
+    !Number.isInteger(tile) || !ORE_PROFILES[tile] || ore.hardness > build.hardness ||
+    !['outbound', 'cutting', 'returning'].includes(phase) ||
+    !Number.isFinite(distance) || distance < 0 || distance > path.length - 1 ||
+    !Number.isFinite(cut) || cut < 0 || cut >= 1 ||
+    (phase === 'cutting' && distance !== path.length - 1) ||
+    (cargo !== null && (phase !== 'returning' || cargo !== ore.key || output.length >= build.capacity))) {
+    throw new TypeError('Invalid mining drone sortie.');
+  }
+  return { drone };
+}
+
+export function droneFlight(machine) {
+  const drone = machine?.drone;
+  if (!drone) return null;
+  const from = drone.path[Math.floor(drone.distance)];
+  const to = drone.path[Math.ceil(drone.distance)];
+  const fraction = drone.distance % 1;
+  const pixel = (coordinate, axis) => (coordinate + (to[axis] - coordinate) * fraction + 0.5) * TILE;
+  return {
+    x: pixel(from[0], 0), y: pixel(from[1], 1),
+    targetX: (drone.target[0] + 0.5) * TILE, targetY: (drone.target[1] + 0.5) * TILE,
+    phase: drone.phase, cargo: drone.cargo,
+  };
+}
+
+function planDrone(machine, build, world, canExcavate) {
+  const [x, y] = droneAnchor(machine, build);
+  const seen = new Set([cellKey(x, y)]);
+  const frontier = [{ x, y, steps: 0, parent: null }];
+  const side = machine.dir < 0 ? -1 : 1;
+  for (let index = 0; index < frontier.length; index++) {
+    const node = frontier[index];
+    for (const [dx, dy] of [[side, 0], [0, 1], [-side, 0], [0, -1]]) {
+      const tx = node.x + dx;
+      const ty = node.y + dy;
+      const key = cellKey(tx, ty);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const tile = world.get(tx, ty);
+      const depth = ORE_PROFILES[tile] && world.depthAt(tx, ty);
+      if (depth > 0 && depth <= build.maxDepth && MATERIALS[tile].hardness <= build.hardness && canExcavate(tx, ty)) {
+        const path = [];
+        for (let visit = node; visit; visit = visit.parent) path.push([visit.x, visit.y]);
+        return { path: path.reverse(), target: [tx, ty], tile, phase: 'outbound', distance: 0, cut: 0, cargo: null };
+      }
+      if (!MATERIALS[tile].solid && node.steps < build.reach) {
+        frontier.push({ x: tx, y: ty, steps: node.steps + 1, parent: node });
+      }
+    }
+  }
+  return null;
+}
+
+function droneDistance(drone, build, seconds) {
+  const step = build.flightSpeed * seconds;
+  return drone.phase === 'returning' ? Math.max(0, drone.distance - step)
+    : Math.min(drone.path.length - 1, drone.distance + step);
+}
+
+function prepareDrone(machine, build, world, canExcavate, seconds) {
+  if (!machine.drone) {
+    machine.surveyWait -= seconds;
+    if (machine.surveyWait <= 0) {
+      machine.drone = planDrone(machine, build, world, canExcavate);
+      machine.surveyWait = 0.8;
+    }
+    if (!machine.drone) {
+      machine.status = 'No exposed ore in drone range';
+      return false;
+    }
+  }
+  const drone = machine.drone;
+  if (drone.phase === 'cutting') return true;
+  const distance = droneDistance(drone, build, seconds);
+  const next = drone.phase === 'returning' ? Math.floor(distance) : Math.ceil(distance);
+  if (!world.isSolid(...drone.path[next])) return true;
+  if (drone.phase === 'outbound') drone.phase = 'returning';
+  machine.status = 'Drone route blocked';
+  return false;
+}
+
+function advanceDrone(machine, build, world, canExcavate, seconds) {
+  const drone = machine.drone;
+  if (drone.phase === 'cutting') {
+    const [tx, ty] = drone.target;
+    machine.status = 'Drone cutting ore';
+    const targetStillOpen = canExcavate(tx, ty) && world.get(tx, ty) === drone.tile;
+    drone.cut += seconds / build.rate;
+    if (targetStillOpen && drone.cut < 1) return;
+    if (targetStillOpen && world.set(tx, ty, AIR)) drone.cargo = MATERIALS[drone.tile].key;
+    drone.phase = 'returning';
+    drone.cut = 0;
+    return;
+  }
+  drone.distance = droneDistance(drone, build, seconds);
+  if (drone.phase === 'outbound') {
+    machine.status = 'Drone outbound';
+    if (drone.distance === drone.path.length - 1) drone.phase = 'cutting';
+  } else {
+    machine.status = 'Drone returning';
+    if (drone.distance > 0) return;
+    if (drone.cargo) machine.output.push(drone.cargo);
+    machine.drone = null;
+    machine.surveyWait = 0.25;
+  }
 }
 
 function reinforcementCells(build, x, y, world) {
@@ -541,6 +714,7 @@ export class Factory {
       }
     }
     if (overlapsPlayer(build, x, y, player)) return failure('Step clear of the footprint.');
+    if (build.kind === 'drone' && world.depthAt(x, y) > build.maxDepth) return failure('This dock cannot operate at this depth.');
     let deposit;
     if (build.kind === 'miner') {
       if (world.depthAt(x, y) > build.maxDepth) return failure('The drill cannot operate at this depth.');
@@ -672,7 +846,7 @@ export class Factory {
     const object = this.at(x, y);
     if (BUILD[object?.id]?.kind !== 'miner') return failure('Aim at an automatic miner.');
     const spare = object.bitWear === 0 ? object.bit : null;
-    if (spare === id) return failure('This drill bit is already fitted.');
+    if (spare && spare === id) return failure('This drill bit is already fitted.');
     if (spare && stock(inventory, spare) === Number.MAX_SAFE_INTEGER) return failure('Your pack cannot hold the removed drill bit.');
     const result = installDrillBit(object, id, inventory);
     if (!result.ok) return result;
@@ -682,9 +856,19 @@ export class Factory {
     return success({ object, bit: result.bit });
   }
 
+  setOreFilter(x, y, ore) {
+    const object = this.at(x, y);
+    if (!BUILD[object?.id]?.selective) return failure('Aim at a selective miner.');
+    if (ore !== null && !allowedOre(ore)) return failure('Select an ore from the catalogue.');
+    if (ore !== object.ore) object.progress = 0;
+    object.ore = ore;
+    return success({ object, ore });
+  }
+
   onQuake(world, recoveryInventory) {
     const buriedMachines = [];
     const resurvey = [];
+    const recall = [];
     for (const object of this.objects) {
       const build = BUILD[object.id];
       let buried = false;
@@ -698,11 +882,17 @@ export class Factory {
         buriedMachines.push(object);
       } else if (build.kind === 'miner' && !world.isReinforced(object.x, object.y + build.h)) {
         resurvey.push(object);
+      } else if (object.drone) {
+        recall.push(object);
       }
     }
     if (recoveryInventory !== undefined && !storeItems(recoveryInventory, machineItems(buriedMachines))) return 0;
     for (const object of buriedMachines) this.#discard(object);
     for (const object of resurvey) object.drillDepth = 0;
+    for (const object of recall) {
+      if (object.drone.cargo) object.output.push(object.drone.cargo);
+      object.drone = null;
+    }
     return buriedMachines.length;
   }
 
@@ -741,9 +931,14 @@ export class Factory {
       }
       const belt = build.kind === 'belt';
       const source = build.kind === 'miner';
+      const drone = build.kind === 'drone';
       const drill = source ? minerBitStatus(machine) : null;
       if (drill?.status) {
         machine.status = drill.status;
+        continue;
+      }
+      if (build.selective && !machine.ore) {
+        machine.status = 'Select an ore';
         continue;
       }
       const external = build.kind === 'charger' || build.kind === 'lift';
@@ -751,7 +946,7 @@ export class Factory {
         machine.status = 'Standby';
         continue;
       }
-      const hasInput = source || external || machine.buffer.length > 0;
+      const hasInput = source || drone || external || machine.buffer.length > 0;
       const room = external || machine.output.length < (belt ? 1 : build.capacity);
       if (!hasInput || !room) {
         machine.status = room ? 'Waiting for input' : 'Output blocked';
@@ -759,12 +954,13 @@ export class Factory {
       }
       let deposit;
       if (source) {
-        deposit = findDeposit(machine, build, world, canExcavate, drill.bit.hardness);
+        deposit = findDeposit(machine, build, world, canExcavate, drill.bit.hardness, machine.ore);
         if (!deposit || deposit.blocked) {
           machine.status = deposit?.blocked ?? 'Deposit exhausted';
           continue;
         }
       }
+      if (drone && !prepareDrone(machine, build, world, canExcavate, seconds)) continue;
       if (build.power) {
         const minCable = build.minCable ?? 0;
         const requiresGenerator = CHARGERS[machine.id]?.compatibility === 'vehicle';
@@ -779,6 +975,10 @@ export class Factory {
         machine.powered = true;
       }
       machine.active = true;
+      if (drone) {
+        advanceDrone(machine, build, world, canExcavate, seconds);
+        continue;
+      }
       if (external) {
         machine.status = build.kind === 'charger' ? 'Charging' : 'Lift powered';
         continue;

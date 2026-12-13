@@ -1,5 +1,5 @@
 import { MATERIALS, TILE } from './world.js';
-import { DRILL_BITS, LIGHTS, SCANNERS, TOOLS } from './equipment.js';
+import { DRILL_BITS, LIGHTS, SCANNERS, TOOLS, VEHICLES } from './equipment.js';
 import { BUILD, RESOURCE_PRODUCTS, resourceInfo } from './industry.js';
 import { BATTERIES, CABLES } from './power.js';
 
@@ -57,7 +57,7 @@ export const SHOPS = Object.freeze([
   Object.freeze({
     id: 'rustwater-rigs', name: 'Rig Works', type: 'vehicle', district: 'Rustwater Outpost',
     x: 1070, y: -108, w: 166, h: 108, doorX: 1153,
-    rigs: Object.freeze(['mini', 'muncher', 'heavy', 'industrial', 'deep', 'leviathan', 'earthbreaker']),
+    rigs: Object.freeze(Object.keys(VEHICLES)),
   }),
   Object.freeze({
     id: 'rustwater-research', name: 'Research Center', type: 'research', district: 'Rustwater Outpost',
@@ -76,6 +76,7 @@ export const SHOPS = Object.freeze([
     id: 'highland-machinery', name: 'Mill Supply', type: 'machinery', district: 'Highland Junction',
     x: -1351, y: -97, w: 74, h: 97, doorX: -1314,
     kits: Object.freeze(['miner_mk2', 'burrow', 'badger', 'rockjaw_miner', 'stonebreaker', 'leviathan_miner', 'abyss', 'miner_mk3',
+      'selective_miner', 'mining_drone',
       'crusher_mk2', 'furnace_mk2', 'refinery', 'warehouse', 'generator_mk2', 'battery', 'charge_heavy', 'charge_ultra',
       'lift_industrial', 'lift_high_speed', 'lift_atlas', 'lift_rail']),
   }),

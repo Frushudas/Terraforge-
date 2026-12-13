@@ -7,7 +7,7 @@ import { CHAPTER_RESEARCH_POINTS, RESEARCH_BRANCHES, TECHNOLOGIES, requiredTechn
 import { SaveStore } from './save.js';
 import { PICKS, quoteSale, sellersFor, unitPrice } from './town.js';
 import { UI } from './ui.js';
-import { TILE } from './world.js';
+import { MATERIALS, ORE_PROFILES, TILE } from './world.js';
 
 const STEP = 1 / 120;
 const AUTOSAVE_INTERVAL = 6_000;
@@ -188,6 +188,8 @@ function worksiteRow(kit) {
     if (kit.power) stats.push(`${kit.power} power`);
     if (kit.minCable) stats.push(`Cable tier ${kit.minCable}`);
     if (kit.kind === 'miner') stats.push(`${kit.rate}s per extraction · ${kit.maxDepth} m depth. Place over rock and connect output.`);
+    if (kit.selective) stats.push('Pick a target ore in the miner controls.');
+    if (kit.kind === 'drone') stats.push(`${kit.reach}-tile range · ${kit.maxDepth} m depth. Give the drone an open route to exposed ore.`);
     if (charger) stats.push(`${charger.rate} energy/s. Connect a generator and load a ${charger.compatibility} battery.`);
     if (lift) stats.push(`${lift.speed} px/s · ${lift.capacity ? `rigs up to ${lift.capacity}px wide` : 'personnel only'}. Wire matching stations and extend rails in a clear shaft.`);
     if (kit.kind === 'generator') stats.push(`${kit.supply} power. Load coal and wire your machines.`);
@@ -367,6 +369,7 @@ function machineSpec(machine) {
   };
   const info = [worksiteRow(build).description];
   if (build.kind === 'miner') info.push(bitStatus(machine));
+  if (build.selective) info.push(machine.ore ? `Filter · ${resourceInfo(machine.ore).name}` : 'Set an ore filter to start.');
   if (machine.buffer.length) info.push(`${build.kind === 'crate' ? 'Storage' : 'Input'} · ${list(machine.buffer)}`);
   if (machine.output.length) info.push(`Output · ${list(machine.output)}`);
   if (build.kind === 'generator') info.push(`Fuel reserve · ${Math.ceil(machine.fuel)} seconds at full load`);
@@ -379,8 +382,15 @@ function machineSpec(machine) {
   });
   if (build.kind === 'miner') items.unshift(...bitEntries('fit-machine-bit'));
   const actions = count ? [button(`Collect (${count})`, 'collect')] : [];
+  const fields = [];
+  if (build.selective) {
+    const ores = Object.values(ORE_PROFILES).map(ore => MATERIALS[ore.id]).filter(ore => ore.hardness <= build.hardness);
+    fields.push({ name: 'ore', label: 'Target ore', value: machine.ore ?? '',
+      options: [{ value: '', label: 'No target' }, ...ores.map(ore => ({ value: ore.key, label: ore.name }))] });
+    actions.push(button('Set filter', 'miner-filter', { submit: true }));
+  }
   actions.push(done('Back to world'));
-  return { title: build.name, subtitle: machine.status, body: info, items, actions };
+  return { title: build.name, subtitle: machine.status, body: info, fields, items, actions };
 }
 
 function researchSpec() {
@@ -877,6 +887,13 @@ async function action({ detail: { action: command, value, fields } }) {
     openPanel(command);
   }
   if (command === 'construction') openPanel('construction');
+  if (command === 'miner-filter' && panel === 'machine' && interactingMachine) {
+    const { x, y } = interactingMachine;
+    const result = game.factory.setOreFilter(x, y, fields?.ore || null);
+    shopFeedback = result.ok ? 'Filter saved.' : result.reason;
+    if (result.ok) void saveField(true);
+    ui.dialog(panelSpec(panel));
+  }
   if (command === 'construction-filter' && panel === 'construction' && Object.hasOwn(constructionCategories, value)) {
     constructionFilter = value;
     ui.dialog(panelSpec(panel));

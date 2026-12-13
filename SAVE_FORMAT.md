@@ -8,8 +8,8 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | --- | --- |
 | `version` | Portable save schema version, currently `5` |
 | `gameVersion` | Game release that wrote the save |
-| `worldGenerationVersion` | Algorithm for regenerating unchanged cells, currently `1` |
-| `world` | Seed, geological generation, sparse terrain edits and reinforcement, and earthquake dates |
+| `worldGenerationVersion` | Original terrain algorithm, `1` for older worlds and `2` for new worlds |
+| `world` | Seed, geological generation, sparse foreground and background edits, reinforcement, and earthquake dates |
 | `player` | World position in pixels and facing direction |
 | `inventory` | Item identifiers and stack counts |
 | `stats` | Mining, depth, trading, and construction totals, including `placed` and `machines` |
@@ -18,10 +18,10 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 | `equippedPick` | Identifier of the currently equipped pickaxe |
 | `factory` | Placed machines, orientations, buffered materials, process progress, and remaining fuel |
 | `kitGranted` | Whether the world has received its one-time construction starter kit |
-| `vehicles` | Purchased rigs with model identifiers, positions, facing, cargo, and fitted cell serials |
+| `vehicles` | Purchased rigs with model identifiers, positions, facing, cargo, fitted cell serials, drill bits, and exact bit wear |
 | `mounted` | Optional index into `vehicles`, or `null` when the player is on foot |
 | `gear` | Equipped and owned lights and scanners, plus the handheld charge percentage |
-| `infrastructure` | Cable links, owned battery cells and their charge, handheld cell assignment, charger queue, and current lift trip |
+| `infrastructure` | Cable links, battery cells, charger queue, lift rail spans, deck positions, and active trip occupants |
 | `recovery` | Optional map of item identifiers to counts awaiting collection after a quake |
 | `research` | Optional Research Point balance, unlocked technology identifiers, and redeemed reading-code history |
 | `settings` | Control mode, audio toggle, and volume |
@@ -29,11 +29,11 @@ Terraforge exports `terraforge-save.json`. Open **Pause → Export Save** to dow
 
 Terrain edits use `["chunkX,chunkY", [[cellIndex, tileId], …]]`. Each chunk is 32 × 32 cells and its cell index is row-major. A saved tile identifier of `0` marks an excavated cell. The world seed and generation version recreate every untouched cell.
 
-Reinforcement uses the same chunk and cell-index pairs with a bracing tier in place of the tile ID. The saved `nextEarthquakeAt` and `lastEarthquakeAt` fields use Unix time in milliseconds. `world.events` records the recent geological events for the journal. Overdue events update the geological generation when the save loads.
+Reinforcement uses the same chunk and cell-index pairs with a bracing tier in place of the tile ID. Background walls use a separate sparse map. The saved `nextEarthquakeAt` and `lastEarthquakeAt` fields use Unix time in milliseconds. `world.events` records events for the journal. Legacy geology keeps its original version. At the first earthquake under the expanded generator, `world.oreGenerationStart` records when exposed ground switched to scattered deposits. Protected terrain retains its prior geology.
 
 Factory progress resumes from saved machine state during active play. The elapsed time between game sessions never advances production.
 
-Each battery has a positive serial, model, and charge. A cell can be fitted to one device or queued at one charger. Cable links record machine tile anchors, and an active lift trip records the matching station endpoints.
+Each battery has a positive serial, model, and charge. A cell can be fitted to one device or queued at one charger. Cable links record machine tile anchors. Lift shafts save rail extents and their deck height in world pixels. Active trips save their endpoints and carried bodies so they can resume after loading. Existing rigs and automatic miners receive a compatible bit once if their saved record predates drill wear.
 
 ## Storage and recovery
 

@@ -91,17 +91,17 @@ export function installDrillBit(equipment, id, inventory) {
 
 export const VEHICLES = {
   mini: {
-    id: 'mini', name: 'Muncher MK I', cost: 150_000, research: 0, width: 42, height: 23, speed: 120, hardness: 2, cargo: 100,
+    id: 'mini', name: 'Mini Monster', cost: 150_000, research: 0, width: 42, height: 23, speed: 120, hardness: 2, cargo: 100,
     light: 140, drillSpeed: 2.3, driveEnergy: 0.9, cutEnergy: 1.7, batteryTier: 1, color: '#dfa954',
     description: 'A compact crawler with a two-direction cutter and a small ore hopper.',
   },
   muncher: {
-    id: 'muncher', name: 'Muncher MK II', cost: 450_000, research: 0, width: 52, height: 32, speed: 128, hardness: 3, cargo: 220,
+    id: 'muncher', name: 'Twin-Head Miner', cost: 450_000, research: 0, width: 52, height: 32, speed: 128, hardness: 3, cargo: 220,
     light: 174, drillSpeed: 2.9, driveEnergy: 1.2, cutEnergy: 2.5, batteryTier: 1, color: '#cf9050',
     description: 'A taller crawler with a quartz-rated cutter and a larger hopper.',
   },
   heavy: {
-    id: 'heavy', name: 'Burrower', cost: 1_200_000, research: 0, width: 62, height: 42, speed: 140, hardness: 4, cargo: 440,
+    id: 'heavy', name: 'Heavy Miner', cost: 1_200_000, research: 0, width: 62, height: 42, speed: 140, hardness: 4, cargo: 440,
     light: 202, drillSpeed: 3.5, driveEnergy: 1.8, cutEnergy: 3.3, batteryTier: 2, diagonal: true, color: '#d78559',
     description: 'A braced mining rig with an articulated cutter for diagonal tunnels.',
   },
@@ -110,8 +110,14 @@ export const VEHICLES = {
     light: 234, drillSpeed: 4.1, driveEnergy: 2.2, cutEnergy: 4.7, batteryTier: 2, diagonal: true, color: '#75a9a0',
     description: 'A wide industrial cutter for service tunnels through titanium strata.',
   },
+  tunnel_borer: {
+    id: 'tunnel_borer', name: 'Tunnel Borer', cost: 6_800_000, research: 15, width: 94, height: 49, speed: 146,
+    hardness: 6, cargo: 1250, light: 242, drillSpeed: 4.7, driveEnergy: 3.2, cutEnergy: 7.4, batteryTier: 2,
+    horizontalOnly: true, cutHeight: 4 * TILE, cutReach: 0.94, color: '#b8a16b',
+    description: 'A broad horizontal cutting head excavates four-tile service tunnels while leaving the floor intact.',
+  },
   deep: {
-    id: 'deep', name: 'Behemoth', cost: 12_000_000, research: 18, width: 84, height: 61, speed: 164, hardness: 7, cargo: 1650,
+    id: 'deep', name: 'Industrial Excavator', cost: 12_000_000, research: 18, width: 84, height: 61, speed: 164, hardness: 7, cargo: 1650,
     light: 274, drillSpeed: 4.8, driveEnergy: 3.1, cutEnergy: 6.2, batteryTier: 2, diagonal: true, color: '#73a2ba', scanner: 'radar',
     description: 'Deep-rated floodlights and cutters for crystal fields, with mounted radar support.',
   },
@@ -119,6 +125,12 @@ export const VEHICLES = {
     id: 'leviathan', name: 'Leviathan', cost: 50_000_000, research: 24, width: 98, height: 69, speed: 178, hardness: 8, cargo: 2900,
     light: 312, drillSpeed: 5.5, driveEnergy: 3.8, cutEnergy: 8.5, batteryTier: 3, diagonal: true, color: '#8b94cd', scanner: 'radar',
     description: 'A deep crawler with a wide cutter and an extended ore hopper for long excavation runs.',
+  },
+  laser_miner: {
+    id: 'laser_miner', name: 'Laser Miner', cost: 125_000_000, research: 35, width: 90, height: 55, speed: 158,
+    hardness: 9, cargo: 1900, light: 315, drillSpeed: 17, driveEnergy: 4.4, cutEnergy: 18.8, batteryTier: 3,
+    diagonal: true, cutReach: 2.2, laser: true, color: '#8faec7',
+    description: 'A long-reach pulsed laser cuts one exposed cell at a time and draws heavy battery power.',
   },
   earthbreaker: {
     id: 'earthbreaker', name: 'Worldeater', cost: 250_000_000, research: 30, width: 110, height: 77, speed: 192, hardness: 9, cargo: 4700,
@@ -154,6 +166,7 @@ export function createVehicle(id, x, y) {
     id, x, y, width: model.width, height: model.height, vx: 0, vy: 0, facing: 1, grounded: false,
     bit: defaultDrillBit(model.hardness), bitWear: 0,
     cargo: {}, active: false, work: [], trackPhase: 0, drillPhase: 0, drillDirection: 'right', drillDiagonal: false, blockReason: '',
+    ...(model.laser ? { laserPhase: 0, laserOn: false, laserTarget: null } : {}),
   };
 }
 
@@ -211,15 +224,15 @@ function moveAxis(vehicle, world, axis, distance) {
   return false;
 }
 
-function cuttingFace(vehicle, world, drillDirection) {
+function cuttingFace(vehicle, model, world, drillDirection) {
   const vertical = drillDirection === 'down';
   const direction = drillDirection === 'left' ? -1 : 1;
   const front = vertical ? vehicle.y + vehicle.height : vehicle.x + (direction > 0 ? vehicle.width : 0);
-  const face = front + direction * TILE * 0.64;
+  const face = front + direction * TILE * (model.cutReach ?? 0.64);
   const firstStrip = Math.floor((front + direction * EPSILON) / TILE);
   const lastStrip = Math.floor(face / TILE);
   // The head reaches above the one-tile Mini chassis, leaving a service passage a miner can walk through.
-  const cutHeight = Math.max(vehicle.height, TILE * 1.5);
+  const cutHeight = Math.max(vehicle.height, model.cutHeight ?? TILE * 1.5);
   const [first, last] = vertical ? tileRange(vehicle.x, vehicle.width)
     : tileRange(vehicle.y + vehicle.height - cutHeight, cutHeight);
   const cells = [];
@@ -241,14 +254,28 @@ function setBlockReason(vehicle, reason, hooks) {
   vehicle.blockReason = reason;
 }
 
+function prioritizeLaserFace(face, vehicle) {
+  const down = vehicle.drillDirection === 'down';
+  const forward = !down || vehicle.drillDiagonal;
+  const x = vehicle.x + vehicle.width * (forward ? Number(vehicle.facing > 0) : 0.5);
+  const y = vehicle.y + vehicle.height * (down ? 1 : 0.5);
+  const previous = vehicle.work[0];
+  const distance = cell => {
+    if (previous?.tx === cell.tx && previous?.ty === cell.ty && previous.materialId === cell.materialId) return -1;
+    return Math.hypot((cell.tx + 0.5) * TILE - x, (cell.ty + 0.5) * TILE - y);
+  };
+  face.sort((a, b) => distance(a) - distance(b));
+}
+
 function cut(vehicle, model, world, dt, hooks) {
-  const face = cuttingFace(vehicle, world, vehicle.drillDirection);
+  const face = cuttingFace(vehicle, model, world, vehicle.drillDirection);
   if (vehicle.drillDiagonal) {
-    const side = cuttingFace(vehicle, world, vehicle.facing < 0 ? 'left' : 'right');
+    const side = cuttingFace(vehicle, model, world, vehicle.facing < 0 ? 'left' : 'right');
     for (const cell of side) {
       if (!face.some(({ tx, ty }) => tx === cell.tx && ty === cell.ty)) face.push(cell);
     }
   }
+  if (model.laser) prioritizeLaserFace(face, vehicle);
   const next = [];
   const bit = DRILL_BITS[vehicle.bit];
   let loaded = cargoCount(vehicle);
@@ -275,14 +302,23 @@ function cut(vehicle, model, world, dt, hooks) {
       continue;
     }
     const previous = vehicle.work.find(entry => entry.tx === tx && entry.ty === ty && entry.materialId === materialId)?.progress ?? 0;
+    if (model.laser) {
+      vehicle.laserTarget = { ...cell, progress: previous };
+      if (!vehicle.laserOn) {
+        if (previous > 0) next.push(vehicle.laserTarget);
+        break;
+      }
+    }
     const remaining = 1 - previous;
     const progress = advanceDrillBit(vehicle, material.hardness, Math.min(remaining, dt * model.drillSpeed / material.time));
     if (progress <= 0) {
       reason ||= 'bit';
       continue;
     }
+    if (model.laser) vehicle.laserTarget.progress = previous + progress;
     if (progress < remaining) {
       next.push({ ...cell, progress: previous + progress });
+      if (model.laser) break;
       continue;
     }
     if (!world.set(tx, ty, AIR)) {
@@ -294,6 +330,7 @@ function cut(vehicle, model, world, dt, hooks) {
       loaded++;
     }
     hooks.onBreak?.(tx, ty, materialId, 1);
+    if (model.laser) break;
   }
 
   vehicle.work = next;
@@ -305,12 +342,17 @@ function updateChassis(vehicle, model, input, dt, world, hooks) {
   const requestedSteer = Math.max(-1, Math.min(1, input.x || 0));
   const requestedCut = Boolean(input.mine);
   const readyCut = requestedCut && drillBitRemaining(vehicle) > 0;
-  const requestedDescent = readyCut && input.y > 0.2;
+  const requestedDescent = readyCut && !model.horizontalOnly && input.y > 0.2;
   const energyRate = (requestedSteer || requestedDescent ? model.driveEnergy : 0) + (readyCut ? model.cutEnergy : 0);
   const powered = energyRate === 0 || !hooks.useEnergy || hooks.useEnergy(energyRate * dt);
   const steer = powered ? requestedSteer : 0;
   const descending = powered && requestedDescent;
   vehicle.active = powered && readyCut;
+  if (model.laser) {
+    vehicle.laserTarget = null;
+    vehicle.laserOn = vehicle.active && vehicle.laserPhase < 0.62;
+    vehicle.laserPhase = vehicle.active ? (vehicle.laserPhase + dt / 0.125) % 1 : 0;
+  }
   if (steer) vehicle.facing = Math.sign(steer);
   vehicle.drillDiagonal = Boolean(descending && model.diagonal && Math.abs(steer) > 0.2);
   vehicle.drillDirection = descending ? 'down' : vehicle.facing < 0 ? 'left' : 'right';
@@ -369,7 +411,7 @@ export function stepVehicle(vehicle, input, dt, world, hooks = {}) {
   const passes = Math.ceil(elapsed * 120);
   for (let i = 0; i < passes; i++) updateChassis(vehicle, model, input, elapsed / passes, world, hooks);
   const work = vehicle.work[0];
-  if (work) hooks.onWork?.(work.tx, work.ty, work.materialId, work.progress);
+  if (work && (!model.laser || vehicle.laserOn)) hooks.onWork?.(work.tx, work.ty, work.materialId, work.progress);
 }
 
 const SIGNATURES = {
