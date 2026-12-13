@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AIR, CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, WORLD_DEPTH, World, isPlatform } from '../js/world.js';
+import {
+  AIR, CHUNK_SIZE, LEGACY_WORLD_GENERATION_VERSION, MAT, MATERIALS, ORE_PROFILES, REINFORCEMENT_LIMIT,
+  WORLD_DEPTH, WORLD_GENERATION_VERSION, World, isPlatform,
+} from '../js/world.js';
 
 const START = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -223,4 +226,85 @@ test('earthquakes clear exposed background walls and preserve genuinely protecte
     assert.equal(world.getBackground(x, y), MAT.BACKGROUND_WALL);
     assert.equal(world.get(x, y), MAT.REINFORCED_WALL);
   }
+});
+
+test('new geology produces scattered deposits of all resource groups with depth-dependent rarity', () => {
+  const world = new World('TF-0248', {}, START);
+  const areaWidth = 384;
+  const sample = new Uint8Array(areaWidth * WORLD_DEPTH);
+  const found = new Set();
+  let totalTiles = 0;
+  for (let x = 0; x < areaWidth; x++) {
+    for (let y = 0; y < WORLD_DEPTH; y++) {
+      const id = world.get(x - areaWidth / 2, y);
+      if (!ORE_PROFILES[id]) continue;
+      sample[y * areaWidth + x] = id;
+      found.add(id);
+      totalTiles++;
+    }
+  }
+  assert.equal(world.worldGenerationVersion, WORLD_GENERATION_VERSION);
+  assert.equal(world.oreGenerationStart, 0);
+  assert.equal(found.size, 37);
+  assert.ok(totalTiles / sample.length > 0.02 && totalTiles / sample.length < 0.05);
+
+  const sizes = [0, 0, 0, 0, 0];
+  for (let index = 0; index < sample.length; index++) {
+    const id = sample[index];
+    if (!id) continue;
+    const connected = [index];
+    sample[index] = AIR;
+    for (let current = 0; current < connected.length; current++) {
+      const point = connected[current];
+      const column = point % areaWidth;
+      const neighbors = [column > 0 ? point - 1 : -1, column < areaWidth - 1 ? point + 1 : -1,
+        point - areaWidth, point + areaWidth];
+      for (const neighbor of neighbors) {
+        if (sample[neighbor] !== id) continue;
+        sample[neighbor] = AIR;
+        connected.push(neighbor);
+      }
+    }
+    const count = connected.length;
+    sizes[count === 1 ? 0 : count <= 3 ? 1 : count <= 6 ? 2 : count <= 10 ? 3 : 4]++;
+  }
+  const deposits = sizes.reduce((sum, size) => sum + size, 0);
+  for (const [index, desired] of [0.45, 0.35, 0.15, 0.04, 0.01].entries()) {
+    assert.ok(Math.abs(sizes[index] / deposits - desired) < 0.023, `Deposit size bucket ${index}: ${sizes[index] / deposits}`);
+  }
+  assert.ok(MATERIALS[MAT.ABYSSAL_ROCK].hardness > MATERIALS[MAT.MANTLE_ROCK].hardness);
+  assert.ok(MATERIALS[MAT.FRUSHUDIUM].hardness > MATERIALS[MAT.COPPER].hardness);
+  assert.equal(world.chunks.size, 96);
+});
+
+test('legacy geology changes only at its next earthquake and persists its transition without losing protected cells', () => {
+  const legacy = new World('TF-0248', {}, START, LEGACY_WORLD_GENERATION_VERSION);
+  const due = legacy.nextEarthquakeAt;
+  const oreAt = (world, column, row) => world.get(column * 3 - 120, row * 5 + 100);
+  const sample = world => Array.from({ length: 84 * 212 }, (_, i) => oreAt(world, i % 84, Math.floor(i / 84)));
+  const previous = sample(legacy);
+  const stable = legacy.get(40, 4);
+  const protectedOre = legacy.get(7, 18);
+  assert.equal(legacy.reinforce(7, 18), true);
+  const saved = legacy.snapshot();
+  assert.equal('oreGenerationStart' in saved, false);
+
+  // An older save can describe protected terrain without a corresponding explicit foreground edit.
+  saved.edits = [];
+  const reloaded = new World('unused', saved, due, LEGACY_WORLD_GENERATION_VERSION);
+  assert.deepEqual(sample(reloaded), previous);
+  assert.equal(reloaded.tickCalendar(due - 1), false);
+  assert.equal(reloaded.tickCalendar(due), true);
+  assert.equal(reloaded.oreGenerationStart, 1);
+  assert.equal(reloaded.get(40, 4), stable);
+  assert.equal(reloaded.get(7, 18), protectedOre);
+  const current = sample(reloaded);
+  assert.ok(current.some(id => id >= MAT.TIN && id <= MAT.FRUSHUDIUM));
+  assert.notDeepEqual(current, previous);
+
+  const transferred = new World('unused', JSON.parse(JSON.stringify(reloaded.snapshot())), due, LEGACY_WORLD_GENERATION_VERSION);
+  assert.deepEqual(sample(transferred), current);
+  assert.equal(transferred.worldGenerationVersion, LEGACY_WORLD_GENERATION_VERSION);
+  assert.equal(transferred.oreGenerationStart, 1);
+  assert.equal(transferred.get(7, 18), protectedOre);
 });

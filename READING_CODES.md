@@ -6,12 +6,12 @@ Complete a reading session outside the game with any book. Generate a fresh code
 
 Codes use the format `TF1-PP-NNNNNNNN-CCCC`.
 
-1. Choose an integer reward from 1 to 60 points. Convert it to uppercase base 36 and pad it to two digits. For example, 12 points becomes `0C`.
+1. Use 100 points for a completed chapter. The game also accepts smaller whole rewards from 1 to 99 points. Convert the reward to uppercase base 36 and pad it to two digits. For example, 100 becomes `2S`, and 12 becomes `0C`.
 2. Choose a fresh eight-character nonce from the ASCII alphabet `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ`. Keep it distinct from every nonce previously issued.
 3. Join the version, points field, and nonce with hyphens. For the example nonce `7KF03D9P`, the body is `TF1-0C-7KF03D9P`.
 4. Compute CRC-16/CCITT-FALSE over the ASCII body, using polynomial `0x1021`, initial value `0xFFFF`, no bit reflection, and final XOR `0x0000`. Format the result as four uppercase hexadecimal digits. Append it after a hyphen.
 
-For example, `TF1-0C-7KF03D9P-3ED9` grants 12 points. `TF1-1O-ABCD1234-894D` grants 60 points. The letter `O` in the second points field is distinct from the digit `0`.
+For example, `TF1-2S-CHAP0001-E589` grants 100 points. `TF1-0C-7KF03D9P-3ED9` grants 12 points, and the previous 60-point example `TF1-1O-ABCD1234-894D` still works. Use a fresh nonce for every chapter.
 
 From the project directory, Node.js can generate the same example.
 

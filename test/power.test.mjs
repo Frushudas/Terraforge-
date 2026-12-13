@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Infrastructure } from '../js/infrastructure.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS, PowerNetwork } from '../js/power.js';
 import { TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, World } from '../js/world.js';
 
@@ -33,9 +34,126 @@ test('power equipment tiers retain battery prices and support the deepest chambe
   assert.deepEqual(Object.values(BATTERIES).map(({ tier }) => tier), [1, 2, 1, 2, 3]);
   assert.deepEqual(Object.values(CABLES).map(({ rank }) => rank), [1, 2, 3, 4, 5]);
   assert.deepEqual(Object.values(CHARGERS).map(({ rank }) => rank), [1, 2, 3, 4, 5]);
+  assert.deepEqual(Object.values(LIFTS).map(({ id, w, capacity, rank }) => [id, w, capacity, rank]), [
+    ['lift_personnel', 1, 0, 1], ['lift_cargo', 2, 42, 2], ['lift_industrial', 3, 66, 3],
+    ['lift_high_speed', 4, 88, 4], ['lift_atlas', 6, 132, 5],
+  ]);
   assert.equal(CABLES.titan_cable.maxDepth, WORLD_DEPTH);
   assert.ok(LIFTS.lift_atlas.capacity >= 120);
   assert.ok(LIFTS.lift_atlas.capacity <= LIFTS.lift_atlas.w * TILE);
+});
+
+function elevatorFixture(saved = { shafts: [] }) {
+  const stops = [-2, 2, 7].map(y => ({ x: 8, y, id: 'lift_cargo', powered: true }));
+  const inventory = { lift_rail: 12 };
+  const player = { x: 148, y: -70, width: 15, height: 34 };
+  const tiles = new Set();
+  const game = {
+    inventory, player, vehicles: [], rig: null, mounted: null,
+    factory: { objects: stops, at: (x, y) => stops.find(station => station.x === x && station.y === y) },
+    world: { isSolid: (x, y) => tiles.has(key(x, y)) },
+    canReach: () => true,
+    announce() {},
+    parkRecoveredRig(rig) { rig.x = 2; rig.y = -rig.height; },
+    resetPosition() { player.x = 100; player.y = -player.height; },
+  };
+  const lift = new Infrastructure(saved);
+  lift.restoreLifts(game);
+  return { game, stops, lift, tiles };
+}
+
+test('rail extension is atomic, bounded, and adds matching intermediate stops', () => {
+  const { game, stops, lift, tiles } = elevatorFixture();
+  const [origin, intermediate, end] = stops;
+  assert.deepEqual(lift.liftStations(game, origin), []);
+  tiles.add(key(origin.x + 1, 4));
+  assert.match(lift.extendLift(game, origin, end.y).reason, /clear shaft/);
+  assert.equal(game.inventory.lift_rail, 12);
+  assert.equal(lift.shaft(game, origin).bottomY, origin.y);
+  assert.match(lift.extendLift(game, origin, -65).reason, /world/);
+  tiles.clear();
+  assert.equal(lift.extendLift(game, origin, end.y).count, 9);
+  assert.equal(game.inventory.lift_rail, 3);
+  assert.deepEqual(lift.liftStations(game, origin), [intermediate, end]);
+  assert.match(lift.extendLift(game, origin, end.y).reason, /already/);
+  assert.equal(lift.liftFloor(game, origin.x * TILE, (origin.x + 1) * TILE, -27, -20), -24);
+  assert.equal(lift.liftFloor(game, origin.x * TILE, (origin.x + 1) * TILE, 71, 73), null);
+});
+
+test('an empty remote call keeps player control and carries a parked rig from the occupied deck', () => {
+  const { game, stops, lift } = elevatorFixture();
+  const [origin, intermediate] = stops;
+  const shaft = lift.shaft(game, origin);
+  assert.equal(lift.extendLift(game, origin, intermediate.y).ok, true);
+  const parked = { x: origin.x * TILE + 2, y: shaft.floor - 23, width: 42, height: 23, cargo: { copper: 4 } };
+  game.vehicles.push(parked);
+  const before = { ...game.player };
+  assert.equal(lift.callLift(game, intermediate).ok, true);
+  assert.deepEqual(lift.transit.riders, [0]);
+  assert.equal(lift.needsPower(origin), false);
+  assert.equal(lift.needsPower(intermediate), true);
+  for (let i = 0; i < 80; i++) assert.equal(lift.advanceLift(game, 1 / 120), false);
+  assert.deepEqual(game.player, before);
+  assert.equal(lift.transit, null);
+  assert.equal(shaft.floor, 3 * TILE);
+  assert.equal(parked.y + parked.height, shaft.floor);
+  assert.deepEqual(parked.cargo, { copper: 4 });
+  assert.equal(lift.liftDeckAt(game, origin.x, 3), true);
+  assert.equal(lift.liftDeckAt(game, origin.x, -1), false);
+});
+
+test('power loss and paused snapshots hold a fractional deck and resume occupied travel', () => {
+  const { game, stops, lift, tiles } = elevatorFixture();
+  const [origin, intermediate] = stops;
+  const shaft = lift.shaft(game, origin);
+  game.player.x = origin.x * TILE + 4;
+  game.player.y = shaft.floor - game.player.height;
+  assert.equal(lift.extendLift(game, origin, intermediate.y).ok, true);
+  assert.equal(lift.startLift(game, origin, intermediate.y).ok, true);
+  lift.advanceLift(game, 1 / 120);
+  const partial = shaft.floor;
+  assert.ok(partial > -TILE && partial < 0);
+  origin.powered = false;
+  assert.equal(lift.advanceLift(game, 1 / 120), true);
+  assert.equal(shaft.floor, partial);
+  assert.equal(lift.stopLift().ok, true);
+  const restored = new Infrastructure(lift.snapshot());
+  restored.restoreLifts(game);
+  assert.equal(restored.advanceLift(game, 1 / 120), false);
+  assert.equal(restored.needsPower(origin), false);
+  assert.equal(restored.liftFloor(game, game.player.x, game.player.x + game.player.width, partial, partial + 1), partial);
+  origin.powered = true;
+  assert.equal(restored.resumeLift(game).ok, true);
+  tiles.add(key(origin.x, -1));
+  restored.advanceLift(game, 1 / 120);
+  assert.equal(restored.transit.paused, true);
+  assert.equal(restored.shaft(game, origin).floor, partial);
+  tiles.clear();
+  assert.equal(restored.resumeLift(game).ok, true);
+  for (let i = 0; i < 80; i++) restored.advanceLift(game, 1 / 120);
+  assert.equal(restored.transit, null);
+  assert.equal(game.player.y + game.player.height, 3 * TILE);
+});
+
+test('legacy trips restore their deck position and an orphaned shaft recovers parked rigs', () => {
+  const old = { transit: { x: 8, fromY: -2, toY: 7 } };
+  const { game, stops, lift } = elevatorFixture(old);
+  const [origin] = stops;
+  const shaft = lift.shaft(game, origin);
+  assert.deepEqual([shaft.topY, shaft.bottomY], [-2, 7]);
+  assert.deepEqual(lift.transit.riders, []);
+  assert.equal(lift.transit.passenger, true);
+  assert.equal(lift.transit.align, true);
+  assert.equal(shaft.floor, -TILE);
+  const rig = { x: 8 * TILE + 2, y: shaft.floor - 23, width: 42, height: 23 };
+  game.vehicles.push(rig);
+  stops.length = 0;
+  const recovery = {};
+  assert.equal(lift.pruneJobs(game, recovery), true);
+  assert.deepEqual(recovery, { lift_rail: 9 });
+  assert.equal(rig.x, 2);
+  assert.deepEqual(lift.shafts, []);
+  assert.equal(lift.transit, null);
 });
 
 test('cable placement snaps to installed machine anchors and snapshots detach from the network', () => {

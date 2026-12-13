@@ -1,4 +1,5 @@
-import { AIR, MAT, MATERIALS, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
+import { AIR, MAT, MATERIALS, ORE_PROFILES, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from './world.js';
+import { DRILL_BITS, advanceDrillBit, defaultDrillBit, drillBitRemaining, installDrillBit } from './equipment.js';
 import { CHARGERS, LIFTS } from './power.js';
 
 const kit = (id, name, kind, color, cost, description, properties = {}) => Object.freeze({
@@ -148,7 +149,7 @@ export const BUILD = Object.freeze(Object.fromEntries([
 
 const rawMaterials = new Map(MATERIALS.filter(material => material?.resource && material.value > 0)
   .map(material => [material.key, material]));
-const metal = new Set(['copper', 'iron', 'silver', 'gold', 'titanium', 'platinum']);
+const metalNames = { bauxite: 'Aluminum', lithium: 'Lithium' };
 const firedNames = {
   dirt: 'Compacted fill',
   sand: 'Cast glass',
@@ -160,12 +161,15 @@ const firedNames = {
   quartz: 'Fused quartz',
   crystal: 'Refined crystal',
   exotic: 'Purified deep mineral',
+  sulfur: 'Sulfur concentrate',
+  uranium: 'Uranium trade ingot',
 };
 const refinedNames = {
   coal: 'Graphite concentrate',
   quartz: 'Optical quartz',
   crystal: 'Crystal prism',
   exotic: 'Stabilized mineral',
+  uranium: 'Sealed uranium specimen',
 };
 const refinedValues = {
   coal: 120,
@@ -179,27 +183,41 @@ const refinedValues = {
   crystal: 375_000,
   exotic: 625_000,
 };
+const refinedMultiplier = { early: 260, intermediate: 375, deep: 650, extreme: 1100, endgame: 350 };
+
+function refinedProductName(key, name, profile) {
+  if (refinedNames[key]) return refinedNames[key];
+  if (!profile) return undefined;
+  if (profile.kind === 'metal') return `${name} billet`;
+  if (profile.kind === 'gem') return `Cut ${name.toLowerCase()}`;
+  return `Refined ${name.toLowerCase()}`;
+}
+
 const products = Object.create(null);
 for (const material of rawMaterials.values()) {
-  const { key, name, color, accent, value } = material;
+  const { id, key, name, color, accent, value } = material;
+  const profile = ORE_PROFILES[id];
+  const classifications = profile ? { group: profile.group, kind: profile.kind } : {};
   const crushed = `crushed_${key}`;
-  const isMetal = metal.has(key);
+  const isMetal = profile?.kind === 'metal';
   const fired = isMetal ? `${key}_ingot` : `fired_${key}`;
-  const metalName = name.replace(/ ore$/, '');
-  const refinedName = isMetal ? `${metalName} billet` : refinedNames[key];
+  const productName = metalNames[key] ?? name.replace(/ ore$/, '');
+  const refinedName = refinedProductName(key, productName, profile);
   const refined = refinedName && `refined_${key}`;
+  const firedName = isMetal ? `${productName} ingot` : `Fired ${name.toLowerCase()}`;
   products[crushed] = Object.freeze({
     key: crushed, name: `Crushed ${name.toLowerCase()}`, color, accent,
-    value: Math.max(value + 1, Math.ceil(value * 1.45)), source: key, next: fired, stage: 'crushed',
+    value: Math.max(value + 1, Math.ceil(value * 1.45)), source: key, next: fired, stage: 'crushed', ...classifications,
   });
   products[fired] = Object.freeze({
-    key: fired, name: isMetal ? `${metalName} ingot` : firedNames[key] || `Fired ${name.toLowerCase()}`,
-    color: accent || color, value: Math.max(value + 2, Math.ceil(value * 2.45)), source: key, next: refined, stage: 'fired',
+    key: fired, name: firedNames[key] ?? firedName,
+    color: accent || color, value: Math.max(value + 2, Math.ceil(value * 2.45)), source: key, next: refined, stage: 'fired', ...classifications,
   });
   if (refined) {
+    const refinedValue = refinedValues[key] ?? value * refinedMultiplier[profile.group];
     products[refined] = Object.freeze({
       key: refined, name: refinedName, color: accent || color, accent: '#e9e9c5',
-      value: refinedValues[key], source: key, stage: 'refined',
+      value: refinedValue, source: key, stage: 'refined', ...classifications,
     });
   }
 }
@@ -243,10 +261,11 @@ function storeItems(inventory, items) {
 }
 
 function* machineItems(machines) {
-  for (const { id, buffer, output } of machines) {
+  for (const { id, buffer, output, bit, bitWear } of machines) {
     yield id;
     yield* buffer;
     yield* output;
+    if (bit && bitWear === 0) yield bit;
   }
 }
 
@@ -259,7 +278,7 @@ function overlapsPlayer(build, x, y, player) {
 }
 
 function makeObject(id, x, y, dir, saved = {}) {
-  return {
+  const object = {
     id, x, y, dir,
     buffer: Array.isArray(saved.buffer) ? saved.buffer.slice() : [],
     output: Array.isArray(saved.output) ? saved.output.slice() : [],
@@ -271,6 +290,12 @@ function makeObject(id, x, y, dir, saved = {}) {
     powered: false,
     status: 'Installed',
   };
+  if (BUILD[id].kind === 'miner') {
+    object.bit = saved.bit ?? null;
+    object.bitWear = saved.bitWear ?? 0;
+    object.status = minerBitStatus(object).status ?? 'Installed';
+  }
+  return object;
 }
 
 function supportsInput(build, key) {
@@ -289,8 +314,9 @@ function supportsOutput(build, key) {
   return build.kind === 'belt' && Boolean(resourceInfo(key));
 }
 
-function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane }) {
-  return { id, x, y, dir, buffer: buffer.slice(), output: output.slice(), progress, fuel, drillDepth, lane };
+function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, bit, bitWear }) {
+  return { id, x, y, dir, buffer: buffer.slice(), output: output.slice(), progress, fuel, drillDepth, lane,
+    ...(BUILD[id].kind === 'miner' ? { bit, bitWear } : {}) };
 }
 
 function validItems(items, capacity, accepts) {
@@ -299,6 +325,29 @@ function validItems(items, capacity, accepts) {
     if (typeof key !== 'string' || !accepts(key)) return false;
   }
   return true;
+}
+
+function validateMinerBit(build, saved) {
+  if (build.kind !== 'miner') {
+    if (Object.hasOwn(saved, 'bit') || Object.hasOwn(saved, 'bitWear')) throw new TypeError('Invalid machine drill bit.');
+    return {};
+  }
+  const { bit = defaultDrillBit(build.hardness), bitWear = 0 } = saved;
+  const installed = bit === null || (typeof bit === 'string' && Object.hasOwn(DRILL_BITS, bit));
+  if (!installed || !Number.isFinite(bitWear) || bitWear < 0 || bitWear > (DRILL_BITS[bit]?.durability ?? 0)) {
+    throw new TypeError('Invalid machine drill bit.');
+  }
+  return { bit, bitWear };
+}
+
+export function minerBitStatus(machine) {
+  if (BUILD[machine?.id]?.kind !== 'miner') return null;
+  const bit = DRILL_BITS[machine.bit] ?? null;
+  const remaining = bit ? drillBitRemaining(machine) : 0;
+  let status = null;
+  if (!bit) status = 'Needs drill bit';
+  else if (remaining <= 0) status = 'Drill bit worn out';
+  return { bit, remaining, status };
 }
 
 export function validateFactorySnapshot(snapshot) {
@@ -328,7 +377,8 @@ export function validateFactorySnapshot(snapshot) {
         occupied.add(key);
       }
     }
-    return storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane });
+    const drill = validateMinerBit(build, saved);
+    return storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, ...drill });
   });
 }
 
@@ -346,8 +396,8 @@ function outputKey(build, input) {
   return RESOURCE_PRODUCTS[input]?.next;
 }
 
-function findDeposit(machine, build, world, canExcavate) {
-  let protectedGround = false;
+function findDeposit(machine, build, world, canExcavate, bitHardness = build.hardness) {
+  let blocked;
   for (let offset = 0; offset < build.w; offset++) {
     const x = machine.x + offset;
     const deepest = world.surfaceY(x) + build.maxDepth;
@@ -357,14 +407,18 @@ function findDeposit(machine, build, world, canExcavate) {
       const material = MATERIALS[world.get(x, y)];
       if (!material?.solid) continue;
       if (!canExcavate(x, y)) {
-        protectedGround = true;
+        blocked ??= 'Protected ground';
         break;
       }
       if (!rawMaterials.has(material.key) || material.hardness > build.hardness) break;
-      return { x, y, depth, resource: material.key };
+      if (material.hardness > bitHardness) {
+        blocked ??= 'Drill bit too soft';
+        break;
+      }
+      return { x, y, depth, resource: material.key, hardness: material.hardness };
     }
   }
-  return protectedGround ? { blocked: true } : null;
+  return blocked ? { blocked } : null;
 }
 
 function reinforcementCells(build, x, y, world) {
@@ -487,15 +541,16 @@ export class Factory {
       }
     }
     if (overlapsPlayer(build, x, y, player)) return failure('Step clear of the footprint.');
+    let deposit;
     if (build.kind === 'miner') {
       if (world.depthAt(x, y) > build.maxDepth) return failure('The drill cannot operate at this depth.');
       const foundation = MATERIALS[world.get(x, y + build.h)];
       if (!foundation?.solid || !rawMaterials.has(foundation.key)) return failure('Place the drill directly above natural ground.');
-      const deposit = findDeposit({ x, y }, build, world, canExcavate);
+      deposit = findDeposit({ x, y }, build, world, canExcavate);
       if (deposit?.blocked) return failure('The drill cannot cut through protected ground.');
       if (!deposit) return failure('No drillable material beneath this footprint.');
     }
-    return success({ build, dir: facing, tile: tileForDirection(build, facing) });
+    return success({ build, dir: facing, tile: tileForDirection(build, facing), deposit });
   }
 
   place(id, x, y, dir, world, inventory, player, canExcavate = unrestricted) {
@@ -511,6 +566,13 @@ export class Factory {
       if (!world.set(x, y, check.tile)) return failure('This cell cannot hold construction.');
     } else {
       object = makeObject(id, x, y, check.dir);
+      if (check.deposit) {
+        const bit = Object.values(DRILL_BITS).find(item => item.hardness >= check.deposit.hardness && stock(inventory, item.id));
+        if (bit) {
+          installDrillBit(object, bit.id, inventory);
+          object.status = 'Installed';
+        }
+      }
       this.#add(object);
     }
     addItem(inventory, id, -1);
@@ -606,6 +668,20 @@ export class Factory {
     return success({ object, count: amount });
   }
 
+  replaceBit(x, y, id, inventory) {
+    const object = this.at(x, y);
+    if (BUILD[object?.id]?.kind !== 'miner') return failure('Aim at an automatic miner.');
+    const spare = object.bitWear === 0 ? object.bit : null;
+    if (spare === id) return failure('This drill bit is already fitted.');
+    if (spare && stock(inventory, spare) === Number.MAX_SAFE_INTEGER) return failure('Your pack cannot hold the removed drill bit.');
+    const result = installDrillBit(object, id, inventory);
+    if (!result.ok) return result;
+    if (spare) addItem(inventory, spare, 1);
+    object.status = 'Installed';
+    object.active = false;
+    return success({ object, bit: result.bit });
+  }
+
   onQuake(world, recoveryInventory) {
     const buriedMachines = [];
     const resurvey = [];
@@ -665,6 +741,11 @@ export class Factory {
       }
       const belt = build.kind === 'belt';
       const source = build.kind === 'miner';
+      const drill = source ? minerBitStatus(machine) : null;
+      if (drill?.status) {
+        machine.status = drill.status;
+        continue;
+      }
       const external = build.kind === 'charger' || build.kind === 'lift';
       if (external && !needsPower(machine)) {
         machine.status = 'Standby';
@@ -678,9 +759,9 @@ export class Factory {
       }
       let deposit;
       if (source) {
-        deposit = findDeposit(machine, build, world, canExcavate);
+        deposit = findDeposit(machine, build, world, canExcavate, drill.bit.hardness);
         if (!deposit || deposit.blocked) {
-          machine.status = deposit?.blocked ? 'Protected ground' : 'Deposit exhausted';
+          machine.status = deposit?.blocked ?? 'Deposit exhausted';
           continue;
         }
       }
@@ -710,6 +791,13 @@ export class Factory {
         if (world.set(deposit.x, deposit.y, AIR)) {
           machine.drillDepth = deposit.depth;
           machine.output.push(deposit.resource);
+          advanceDrillBit(machine, deposit.hardness, 1);
+          const bitStatus = minerBitStatus(machine).status;
+          if (bitStatus) {
+            machine.active = false;
+            machine.progress = 0;
+            machine.status = bitStatus;
+          }
         }
       } else {
         const input = machine.buffer.shift();

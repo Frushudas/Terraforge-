@@ -3,11 +3,14 @@ export const CHUNK_SIZE = 32;
 export const WORLD_DEPTH = 1200;
 export const WORLD_HALF_WIDTH = 4096;
 export const REINFORCEMENT_LIMIT = WORLD_DEPTH / 4;
+export const LEGACY_WORLD_GENERATION_VERSION = 1;
+export const WORLD_GENERATION_VERSION = 2;
 
 const DAY = 86_400_000;
 const MAX_CALENDAR_DATE = 8_640_000_000_000_000;
 const CACHED_CHUNKS = 96;
 const TILE_COUNT = CHUNK_SIZE * CHUNK_SIZE;
+const DEPOSIT_CELL = 8;
 
 export const MAT = Object.freeze({
   AIR: 0,
@@ -51,6 +54,34 @@ export const MAT = Object.freeze({
   DOOR_CLOSED: 38,
   DOOR_OPEN: 39,
   BACKGROUND_WALL: 40,
+  TIN: 41,
+  SULFUR: 42,
+  ZINC: 43,
+  NICKEL: 44,
+  LEAD: 45,
+  COBALT: 46,
+  MANGANESE: 47,
+  BAUXITE: 48,
+  TUNGSTEN: 49,
+  LITHIUM: 50,
+  CHROMIUM: 51,
+  URANIUM: 52,
+  IRIDIUM: 53,
+  DIAMOND: 54,
+  RUBY: 55,
+  SAPPHIRE: 56,
+  EMERALD: 57,
+  OSMIUM: 58,
+  PALLADIUM: 59,
+  NEODYMIUM: 60,
+  VOIDSTONE: 61,
+  AETHERIUM: 62,
+  CRYONITE: 63,
+  INFERNIUM: 64,
+  GRAVITIUM: 65,
+  CHRONIUM: 66,
+  FRUSHUDIUM: 67,
+  ABYSSAL_ROCK: 68,
 });
 
 export const AIR = MAT.AIR;
@@ -110,7 +141,67 @@ export const MATERIALS = Object.freeze([
   material(MAT.DOOR_CLOSED, 'door_closed', 'Closed door', '#596b70', '#a8ad97', 3, 0.74, 0, 'A closed industrial door'),
   material(MAT.DOOR_OPEN, 'door_open', 'Open door', '#596b70', '#a8ad97', 3, 0.74, 0, 'A passable industrial doorway', false),
   material(MAT.BACKGROUND_WALL, 'background_wall', 'Background wall', '#394451', '#64717b', 1, 0.32, 0, 'A wall behind the walkable foreground', false),
+  material(MAT.TIN, 'tin', 'Tin ore', '#555052', '#b9bbc4', 1, 0.72, 10, 'Pale flecks in shallow rock'),
+  material(MAT.SULFUR, 'sulfur', 'Sulfur', '#615943', '#e7cc58', 1, 0.66, 9, 'Yellow grains in shallow ground'),
+  material(MAT.ZINC, 'zinc', 'Zinc ore', '#4b5358', '#95b9a2', 2, 0.94, 19, 'Green-gray metallic specks'),
+  material(MAT.NICKEL, 'nickel', 'Nickel ore', '#4b515a', '#a2c2aa', 3, 1.22, 38, 'Pale green metallic inclusions'),
+  material(MAT.LEAD, 'lead', 'Lead ore', '#545465', '#8584bb', 3, 1.15, 32, 'Dark blue-gray grains in mid-depth rock'),
+  material(MAT.COBALT, 'cobalt', 'Cobalt ore', '#4e4e63', '#74a6e2', 4, 1.48, 62, 'Bright blue deposits in dense strata'),
+  material(MAT.MANGANESE, 'manganese', 'Manganese ore', '#4e4b59', '#9786a7', 3, 1.32, 46, 'Violet-gray clusters in mid-depth rock'),
+  material(MAT.BAUXITE, 'bauxite', 'Bauxite', '#5a4c47', '#d09068', 3, 1.28, 41, 'Reddish aluminum-bearing nodules'),
+  material(MAT.TUNGSTEN, 'tungsten', 'Tungsten ore', '#404451', '#a2abb8', 6, 2.05, 174, 'Dense silver-gray grains in deep rock'),
+  material(MAT.LITHIUM, 'lithium', 'Lithium-bearing mineral', '#4e5262', '#d2aeca', 5, 1.76, 126, 'Pale rose crystals in deep rock'),
+  material(MAT.CHROMIUM, 'chromium', 'Chromium ore', '#414d5c', '#9daec0', 5, 1.88, 158, 'Steel-blue metallic bands'),
+  material(MAT.URANIUM, 'uranium', 'Uranium ore', '#48533f', '#a8c976', 6, 2.12, 208, 'Muted green flecks in deep formations'),
+  material(MAT.IRIDIUM, 'iridium', 'Iridium ore', '#4a425e', '#e1c0cf', 7, 2.36, 290, 'Dense pale rose metal in narrow deposits'),
+  material(MAT.DIAMOND, 'diamond', 'Diamond', '#394353', '#dbf0ee', 8, 2.48, 630, 'Small clear crystals in pressure rock'),
+  material(MAT.RUBY, 'ruby', 'Ruby', '#543b50', '#e46e86', 7, 2.28, 410, 'Red crystals in deep formations'),
+  material(MAT.SAPPHIRE, 'sapphire', 'Sapphire', '#3e465f', '#7b9fee', 7, 2.33, 435, 'Blue crystals found under pressure'),
+  material(MAT.EMERALD, 'emerald', 'Emerald', '#3d4d52', '#7bd3a5', 7, 2.3, 430, 'Green crystals in narrow pockets'),
+  material(MAT.OSMIUM, 'osmium', 'Osmium ore', '#3f4054', '#91b5d6', 8, 2.5, 560, 'Dense blue-gray metal found at extreme depth'),
+  material(MAT.PALLADIUM, 'palladium', 'Palladium ore', '#494355', '#e6cb99', 7, 2.4, 490, 'Pale metallic seams in pressure rock'),
+  material(MAT.NEODYMIUM, 'neodymium', 'Neodymium ore', '#433e59', '#c2a8e7', 7, 2.38, 510, 'Lavender inclusions in dense host stone'),
+  material(MAT.VOIDSTONE, 'voidstone', 'Voidstone', '#353145', '#9383ac', 8, 2.68, 2100, 'A dark deposit from near the world floor'),
+  material(MAT.AETHERIUM, 'aetherium', 'Aetherium', '#374557', '#9ae0dc', 8, 2.72, 3650, 'Pale turquoise fragments in abyssal rock'),
+  material(MAT.CRYONITE, 'cryonite', 'Cryonite', '#344658', '#a8d7f0', 8, 2.78, 5300, 'Ice-blue clusters that retain a faint glow'),
+  material(MAT.INFERNIUM, 'infernium', 'Infernium', '#513847', '#e78267', 8, 2.86, 6800, 'Hot-orange nodes in the lowest rock'),
+  material(MAT.GRAVITIUM, 'gravitium', 'Gravitium', '#413655', '#a29ae4', 8, 2.98, 9600, 'Dense violet nodules close to bedrock'),
+  material(MAT.CHRONIUM, 'chronium', 'Chronium', '#493d52', '#e5c27d', 9, 3.13, 15500, 'Brilliant gold prisms at extreme pressure'),
+  material(MAT.FRUSHUDIUM, 'frushudium', 'Frushudium', '#45374f', '#eea9cd', 9, 3.34, 42000, 'A scarce iridescent deposit above bedrock'),
+  material(MAT.ABYSSAL_ROCK, 'abyssal_rock', 'Abyssal rock', '#372f47', '#6c637f', 8, 2.53, 26, 'Pressure-hardened host rock near bedrock'),
 ]);
+
+const oreBands = [
+  ['early', [
+    [MAT.COAL, 'mineral', 3, 155, 22], [MAT.COPPER, 'metal', 4, 190, 28], [MAT.TIN, 'metal', 5, 200, 17],
+    [MAT.IRON, 'metal', 15, 285, 20], [MAT.QUARTZ, 'gem', 30, 502, 17], [MAT.SULFUR, 'mineral', 9, 260, 12],
+    [MAT.ZINC, 'metal', 21, 265, 15],
+  ]],
+  ['intermediate', [
+    [MAT.SILVER, 'metal', 75, 420, 14], [MAT.GOLD, 'metal', 130, 680, 9], [MAT.NICKEL, 'metal', 100, 490, 12],
+    [MAT.LEAD, 'metal', 65, 400, 16], [MAT.COBALT, 'metal', 145, 630, 11], [MAT.MANGANESE, 'metal', 110, 600, 10],
+    [MAT.BAUXITE, 'metal', 82, 430, 12],
+  ]],
+  ['deep', [
+    [MAT.PLATINUM, 'metal', 375, 940, 9], [MAT.TITANIUM, 'metal', 280, 920, 12], [MAT.TUNGSTEN, 'metal', 430, 970, 10],
+    [MAT.LITHIUM, 'metal', 290, 790, 11], [MAT.CHROMIUM, 'metal', 360, 990, 10], [MAT.URANIUM, 'metal', 490, 1050, 5],
+    [MAT.IRIDIUM, 'metal', 575, 1140, 4],
+  ]],
+  ['extreme', [
+    [MAT.DIAMOND, 'gem', 625, 1170, 5], [MAT.RUBY, 'gem', 600, 1080, 7], [MAT.SAPPHIRE, 'gem', 630, 1130, 7],
+    [MAT.EMERALD, 'gem', 610, 1110, 7], [MAT.OSMIUM, 'metal', 720, 1190, 4], [MAT.PALLADIUM, 'metal', 680, 1150, 6],
+    [MAT.NEODYMIUM, 'metal', 680, 1160, 6], [MAT.CRYSTAL, 'gem', 705, 1210, 8],
+  ]],
+  ['endgame', [
+    [MAT.VOIDSTONE, 'mineral', 865, 1210, 8], [MAT.AETHERIUM, 'mineral', 900, 1210, 7], [MAT.CRYONITE, 'mineral', 925, 1210, 6],
+    [MAT.INFERNIUM, 'mineral', 955, 1210, 5], [MAT.GRAVITIUM, 'mineral', 995, 1210, 4], [MAT.CHRONIUM, 'mineral', 1030, 1210, 2.8],
+    [MAT.FRUSHUDIUM, 'mineral', 1100, 1210, 1.4], [MAT.EXOTIC, 'mineral', 960, 1210, 3],
+  ]],
+];
+
+const oreProfiles = oreBands.flatMap(([group, entries]) => entries.map(([id, kind, from, to, weight]) =>
+  Object.freeze({ id, group, kind, from, to, weight })));
+export const ORE_PROFILES = Object.freeze(Object.fromEntries(oreProfiles.map(profile => [profile.id, profile])));
 
 const VEINS = [
   { id: MAT.EXOTIC, from: 970, to: WORLD_DEPTH, width: 7, height: 6, threshold: 0.88 },
@@ -178,7 +269,7 @@ export function isForegroundEdit(id) {
   return Number.isInteger(id) && MATERIALS[id] !== undefined && id !== MAT.BEDROCK && id !== MAT.BACKGROUND_WALL;
 }
 
-function undergroundTile(seed, stableSeed, x, depth) {
+function undergroundTile(seed, stableSeed, x, depth, scattered = false) {
   if (depth <= 2) {
     if (depth === 0 && distanceFromTown(x) < 10) return MAT.DIRT;
     const soil = noise(stableSeed + 151, x / 27, depth / 7);
@@ -201,12 +292,14 @@ function undergroundTile(seed, stableSeed, x, depth) {
     if (wideCavern || narrowPassage) return MAT.AIR;
   }
 
-  for (const vein of VEINS) {
-    if (depth < vein.from || depth > vein.to) continue;
-    const fade = Math.max(0, (vein.from + 8 - depth) / 38, (depth - vein.to + 18) / 65);
-    const shape = noise(seed + vein.id * 997, x / vein.width + depth * 0.026, depth / vein.height);
-    const edge = noise(seed + vein.id * 787, x / 3, depth / 2.5);
-    if ((shape * 0.88 + edge * 0.12) > vein.threshold + fade) return vein.id;
+  if (!scattered) {
+    for (const vein of VEINS) {
+      if (depth < vein.from || depth > vein.to) continue;
+      const fade = Math.max(0, (vein.from + 8 - depth) / 38, (depth - vein.to + 18) / 65);
+      const shape = noise(seed + vein.id * 997, x / vein.width + depth * 0.026, depth / vein.height);
+      const edge = noise(seed + vein.id * 787, x / 3, depth / 2.5);
+      if ((shape * 0.88 + edge * 0.12) > vein.threshold + fade) return vein.id;
+    }
   }
 
   const geology = noise(seed + 211, x / 34, depth / 27);
@@ -217,6 +310,7 @@ function undergroundTile(seed, stableSeed, x, depth) {
   }
 
   const pressureDepth = depth + (geology - 0.5) * 112 + (noise(seed + 227, x / 86, depth / 47) - 0.5) * 58;
+  if (scattered && pressureDepth > 1070) return MAT.ABYSSAL_ROCK;
   if (pressureDepth > 940) return MAT.MANTLE_ROCK;
   if (pressureDepth > 650) return MAT.SLATE;
   if (pressureDepth > 400) return MAT.GNEISS;
@@ -227,6 +321,91 @@ function undergroundTile(seed, stableSeed, x, depth) {
   if (depth < softStoneDepth && geology < 0.68) return MAT.SOFT_STONE;
   if (depth >= hardRockDepth && (geology > 0.31 || depth > 160)) return MAT.GRANITE;
   return geology > 0.46 || depth > 36 ? MAT.LIMESTONE : MAT.SOFT_STONE;
+}
+
+const depositWeights = new Map();
+
+function chooseOre(depth, seed) {
+  if (!depositWeights.has(depth)) {
+    let total = 0;
+    const choices = [];
+    for (const profile of oreProfiles) {
+      const fade = Math.min(1, (depth - profile.from + 1) / 24, (profile.to - depth + 1) / 32);
+      if (fade <= 0) continue;
+      total += fade * profile.weight;
+      choices.push({ profile, cutoff: total });
+    }
+    depositWeights.set(depth, { choices, total });
+  }
+  const { choices, total } = depositWeights.get(depth);
+  const roll = seed / 0x100000000 * total;
+  return choices.find(({ cutoff }) => cutoff > roll)?.profile ?? null;
+}
+
+function depositSize(seed) {
+  const roll = seed % 100;
+  const variation = seed >>> 8;
+  if (roll < 45) return 1;
+  if (roll < 80) return 2 + variation % 2;
+  if (roll < 95) return 4 + variation % 3;
+  if (roll < 99) return 7 + variation % 4;
+  return 11 + variation % 8;
+}
+
+function collectDeposit(startX, startY, size, seed, allowed) {
+  const frontier = [];
+  const visited = new Set();
+  const cells = [];
+  const consider = (x, y) => {
+    const index = y * CHUNK_SIZE + x;
+    if (!allowed(x, y, index) || visited.has(index)) return;
+    visited.add(index);
+    frontier.push({ x, y, index });
+  };
+  consider(startX, startY);
+  while (cells.length < size && frontier.length) {
+    const point = hash(seed, cells.length, 931) % frontier.length;
+    const [{ x, y, index }] = frontier.splice(point, 1);
+    cells.push(index);
+    if (cells.length === size) break;
+    consider(x - 1, y);
+    consider(x + 1, y);
+    consider(x, y - 1);
+    consider(x, y + 1);
+  }
+  return cells;
+}
+
+function scatterDeposits(chunk, seed, left, top, surfaces) {
+  const interior = DEPOSIT_CELL - 2;
+  if (top + CHUNK_SIZE <= Math.min(...surfaces) + 3) return;
+  for (let row = 0; row < CHUNK_SIZE; row += DEPOSIT_CELL) {
+    for (let column = 0; column < CHUNK_SIZE; column += DEPOSIT_CELL) {
+      const origin = hash(seed + 913, (left + column) / DEPOSIT_CELL, (top + row) / DEPOSIT_CELL);
+      if (origin % 100 >= 86) continue;
+      const size = depositSize(hash(origin, 31));
+      const offset = hash(origin, 43) % (interior * interior);
+      for (let attempt = 0; attempt < 12; attempt++) {
+        // A coprime stride samples each interior cell at most once while finding usable host rock.
+        const candidate = (offset + attempt * 11) % (interior * interior);
+        const x = column + 1 + candidate % interior;
+        const y = row + 1 + Math.floor(candidate / interior);
+        const profile = chooseOre(top + y - surfaces[x], hash(origin, 541));
+        if (!profile) continue;
+        const allowed = (cx, cy, index) => {
+          if (cx <= column || cx >= column + DEPOSIT_CELL - 1 || cy <= row || cy >= row + DEPOSIT_CELL - 1) return false;
+          const depth = top + cy - surfaces[cx];
+          const tile = chunk[index];
+          return depth >= profile.from && depth <= profile.to && depth > (underTown(left + cx) ? 5 : 2) &&
+            tile !== MAT.BEDROCK && MATERIALS[tile].solid && !ORE_PROFILES[tile];
+        };
+        const deposit = collectDeposit(x, y, size, origin, allowed);
+        if (deposit.length !== size) continue;
+        for (const index of deposit) chunk[index] = profile.id;
+        break;
+      }
+    }
+  }
 }
 
 function loadChunkMap(saved, validValue) {
@@ -282,6 +461,12 @@ export function isCalendarDate(value) {
   return Number.isSafeInteger(value) && value >= 0 && value <= MAX_CALENDAR_DATE;
 }
 
+export function validOreGenerationStart(value, version, generation) {
+  if (!Number.isSafeInteger(value)) return false;
+  if (version === WORLD_GENERATION_VERSION) return value === 0;
+  return version === LEGACY_WORLD_GENERATION_VERSION && value >= 1 && value <= generation;
+}
+
 function earthquakeEvent(at, generation) {
   return Object.freeze({ type: 'earthquake', at, generation });
 }
@@ -307,11 +492,18 @@ function loadEarthquakeHistory(state, generation) {
 }
 
 export class World {
-  constructor(seed = 'terraforge', state = {}, now = Date.now()) {
+  constructor(seed = 'terraforge', state = {}, now = Date.now(), worldGenerationVersion) {
     state ??= {};
+    const isNewWorld = state.seed === undefined || state.oreGenerationStart === 0;
+    this.worldGenerationVersion = worldGenerationVersion ??
+      (isNewWorld ? WORLD_GENERATION_VERSION : LEGACY_WORLD_GENERATION_VERSION);
     this.seed = state.seed ?? seed;
     this.numericSeed = seedNumber(this.seed);
     this.generation = Number.isSafeInteger(state.generation) ? Math.max(0, state.generation) : 0;
+    this.oreGenerationStart = this.worldGenerationVersion === WORLD_GENERATION_VERSION ? 0 : null;
+    if (validOreGenerationStart(state.oreGenerationStart, this.worldGenerationVersion, this.generation)) {
+      this.oreGenerationStart = state.oreGenerationStart;
+    }
     this.geologySeed = hash(this.numericSeed, this.generation, 201);
     this.events = loadEarthquakeHistory(state, this.generation);
     this.lastEarthquakeAt = this.events[this.events.length - 1]?.at ?? null;
@@ -352,21 +544,26 @@ export class World {
       this.chunks.delete(key);
     } else {
       chunk = new Uint8Array(TILE_COUNT);
+      const scattered = this.oreGenerationStart !== null;
+      const surfaces = scattered ? new Int16Array(CHUNK_SIZE) : null;
       for (let column = 0; column < CHUNK_SIZE; column++) {
         const x = cx * CHUNK_SIZE + column;
         const surface = this.surfaceY(x);
+        if (surfaces) surfaces[column] = surface;
         const townFoundation = underTown(x);
         const first = Math.max(0, (x === 2 ? Math.min(-1, surface) : surface) - cy * CHUNK_SIZE);
         for (let row = first; row < CHUNK_SIZE; row++) {
           const y = cy * CHUNK_SIZE + row;
           const depth = y - surface;
           const seed = townFoundation && depth <= 5 ? this.numericSeed : this.geologySeed;
-          let id = y >= WORLD_DEPTH ? MAT.BEDROCK : undergroundTile(seed, this.numericSeed, x, depth);
+          const newGeology = scattered && depth > (townFoundation ? 5 : 2);
+          let id = y >= WORLD_DEPTH ? MAT.BEDROCK : undergroundTile(seed, this.numericSeed, x, depth, newGeology);
           if (x === 2 && y >= -1 && y <= 10) id = MAT.LADDER;
           if (x === 3 && y >= 8 && y <= 10) id = MAT.AIR;
           chunk[row * CHUNK_SIZE + column] = id;
         }
       }
+      if (surfaces) scatterDeposits(chunk, this.geologySeed, cx * CHUNK_SIZE, cy * CHUNK_SIZE, surfaces);
     }
     this.chunks.set(key, chunk);
     this.lastChunkKey = key;
@@ -478,9 +675,25 @@ export class World {
     }
   }
 
+  #preserveLegacyReinforcement() {
+    for (const [key, entries] of this.reinforced) {
+      const [cx, cy] = key.split(',').map(Number);
+      for (const index of entries.keys()) {
+        if (this.edits.get(key)?.has(index)) continue;
+        const x = cx * CHUNK_SIZE + index % CHUNK_SIZE;
+        const y = cy * CHUNK_SIZE + Math.floor(index / CHUNK_SIZE);
+        this.set(x, y, this.get(x, y));
+      }
+    }
+  }
+
   quake(now = Date.now()) {
     const generation = this.generation + 1;
     if (!isCalendarDate(now) || now <= (this.lastEarthquakeAt ?? -1) || !Number.isSafeInteger(generation)) return null;
+    if (this.oreGenerationStart === null) {
+      this.#preserveLegacyReinforcement();
+      this.oreGenerationStart = generation;
+    }
     this.generation = generation;
     this.lastEarthquakeAt = now;
     this.nextEarthquakeAt = this.scheduleEarthquakeAfter(now);
@@ -519,6 +732,7 @@ export class World {
       edits: snapshotMap(this.edits),
       reinforced: snapshotMap(this.reinforced),
       ...(this.background.size ? { background: snapshotMap(this.background) } : {}),
+      ...(this.oreGenerationStart === null ? {} : { oreGenerationStart: this.oreGenerationStart }),
     };
   }
 }

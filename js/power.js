@@ -44,11 +44,15 @@ export const CHARGERS = registry([
 ]);
 
 export const LIFTS = registry([
-  { id: 'lift_personnel', name: 'Personnel lift', description: 'Moves a miner in a one-tile service shaft.',
-    cost: 210, power: 2, rank: 1, speed: 240, w: 1, h: 1, capacity: 0 },
-  { id: 'lift_cargo', name: 'Cargo lift platform', description: 'Carries a miner and a compact rig through a wider shaft.',
-    cost: 850, power: 4, rank: 2, speed: 205, w: 2, h: 1, capacity: 42 },
-  { id: 'lift_atlas', name: 'Atlas lift', description: 'Carries heavy excavation rigs in a six-tile shaft.',
+  { id: 'lift_personnel', name: 'Basic passenger elevator', description: 'Powered passenger service in a one-tile shaft.',
+    cost: 105, power: 2, rank: 1, speed: 240, w: 1, h: 1, capacity: 0 },
+  { id: 'lift_cargo', name: 'Light cargo elevator', description: 'Carries a miner or a Muncher MK I through a two-tile shaft.',
+    cost: 420, power: 4, rank: 2, speed: 205, w: 2, h: 1, capacity: 42 },
+  { id: 'lift_industrial', name: 'Industrial elevator', description: 'Carries mid-size rigs in a three-tile shaft.',
+    cost: 1800, power: 5, rank: 3, speed: 215, w: 3, h: 1, capacity: 66 },
+  { id: 'lift_high_speed', name: 'High-speed elevator', description: 'A faster four-tile platform rated for large rigs.',
+    cost: 3300, power: 6, rank: 4, speed: 320, w: 4, h: 1, capacity: 88 },
+  { id: 'lift_atlas', name: 'Heavy freight elevator', description: 'Carries the heaviest excavation rigs in a six-tile shaft.',
     cost: 5600, power: 8, rank: 5, speed: 180, w: 6, h: 1, capacity: 132 },
 ]);
 

@@ -1,4 +1,4 @@
-import { AIR, MAT, MATERIALS, TILE, isPlatform } from './world.js';
+import { AIR, MAT, MATERIALS, ORE_PROFILES, TILE, isPlatform } from './world.js';
 import { climbRamp, rampSurface } from './player.js';
 
 export const TOOLS = {
@@ -36,6 +36,59 @@ export const TOOLS = {
   },
 };
 
+export const DRILL_BITS = Object.freeze({
+  bit_standard: Object.freeze({
+    id: 'bit_standard', name: 'Standard drill bit', cost: 180, hardness: 3, durability: 360,
+    description: 'A general-purpose steel cutter for soil, limestone, and granite.',
+  }),
+  bit_reinforced: Object.freeze({
+    id: 'bit_reinforced', name: 'Reinforced drill bit', cost: 520, hardness: 5, durability: 940,
+    description: 'An impact-rated tip for titanium and tougher rock.',
+  }),
+  bit_carbide: Object.freeze({
+    id: 'bit_carbide', name: 'Advanced carbide drill bit', cost: 1600, hardness: 7, durability: 2150,
+    description: 'A carbide cutting head for dense formations and crystal-bearing rock.',
+  }),
+  bit_diamond: Object.freeze({
+    id: 'bit_diamond', name: 'Diamond drill bit', cost: 5600, hardness: 8, durability: 4500,
+    description: 'Diamond segments hold their edge through the deepest host rock.',
+  }),
+  bit_experimental: Object.freeze({
+    id: 'bit_experimental', name: 'Experimental drill bit', cost: 19000, hardness: 9, durability: 8600,
+    description: 'A laboratory-built head capable of cutting Chronium and Frushudium.',
+  }),
+});
+
+export function defaultDrillBit(hardness) {
+  return Object.values(DRILL_BITS).find(bit => bit.hardness >= hardness)?.id ?? 'bit_experimental';
+}
+
+export function drillBitRemaining(equipment) {
+  return Math.max(0, (DRILL_BITS[equipment?.bit]?.durability ?? 0) - (equipment?.bitWear ?? 0));
+}
+
+export function advanceDrillBit(equipment, hardness, progress) {
+  const bit = DRILL_BITS[equipment.bit];
+  if (!bit || !Number.isFinite(hardness) || hardness < 1 || hardness > bit.hardness || !(progress > 0)) return 0;
+  const wearRate = 0.6 + hardness * (0.5 + hardness * 0.09);
+  const remaining = drillBitRemaining(equipment);
+  if (!(remaining > 0)) return 0;
+  const capacity = remaining / wearRate;
+  const applied = Math.min(progress, capacity);
+  equipment.bitWear = applied === capacity ? bit.durability : (equipment.bitWear ?? 0) + applied * wearRate;
+  return applied;
+}
+
+export function installDrillBit(equipment, id, inventory) {
+  const bit = Object.hasOwn(DRILL_BITS, id) && DRILL_BITS[id];
+  if (!equipment || !bit) return { ok: false, reason: 'Choose a compatible drill bit.' };
+  const units = inventory?.[id];
+  if (!Number.isSafeInteger(units) || units < 1) return { ok: false, reason: 'No replacement bit in the pack.' };
+  inventory[id]--;
+  Object.assign(equipment, { bit: id, bitWear: 0 });
+  return { ok: true, bit };
+}
+
 export const VEHICLES = {
   mini: {
     id: 'mini', name: 'Muncher MK I', cost: 150_000, research: 0, width: 42, height: 23, speed: 120, hardness: 2, cargo: 100,
@@ -68,7 +121,7 @@ export const VEHICLES = {
     description: 'A deep crawler with a wide cutter and an extended ore hopper for long excavation runs.',
   },
   earthbreaker: {
-    id: 'earthbreaker', name: 'Worldeater', cost: 250_000_000, research: 30, width: 110, height: 77, speed: 192, hardness: 8, cargo: 4700,
+    id: 'earthbreaker', name: 'Worldeater', cost: 250_000_000, research: 30, width: 110, height: 77, speed: 192, hardness: 9, cargo: 4700,
     light: 350, drillSpeed: 6.4, driveEnergy: 4.9, cutEnergy: 10.8, batteryTier: 3, diagonal: true, color: '#a29ac5', scanner: 'deep',
     description: 'A cavern-scale excavation rig built for exotic formations and deep radar.',
   },
@@ -99,6 +152,7 @@ export function createVehicle(id, x, y) {
   if (!model) return null;
   return {
     id, x, y, width: model.width, height: model.height, vx: 0, vy: 0, facing: 1, grounded: false,
+    bit: defaultDrillBit(model.hardness), bitWear: 0,
     cargo: {}, active: false, work: [], trackPhase: 0, drillPhase: 0, drillDirection: 'right', drillDiagonal: false, blockReason: '',
   };
 }
@@ -196,6 +250,7 @@ function cut(vehicle, model, world, dt, hooks) {
     }
   }
   const next = [];
+  const bit = DRILL_BITS[vehicle.bit];
   let loaded = cargoCount(vehicle);
   let reason = '';
 
@@ -210,15 +265,24 @@ function cut(vehicle, model, world, dt, hooks) {
       reason ||= 'hardness';
       continue;
     }
+    if (material.hardness > bit.hardness) {
+      reason ||= 'bit-hardness';
+      continue;
+    }
     const resource = material.resource === undefined ? material.key : material.resource;
     if (resource && loaded >= model.cargo) {
       reason ||= 'cargo';
       continue;
     }
-    const previous = vehicle.work.find(entry => entry.tx === tx && entry.ty === ty && entry.materialId === materialId);
-    const progress = (previous?.progress ?? 0) + dt * model.drillSpeed / material.time;
-    if (progress < 1) {
-      next.push({ ...cell, progress });
+    const previous = vehicle.work.find(entry => entry.tx === tx && entry.ty === ty && entry.materialId === materialId)?.progress ?? 0;
+    const remaining = 1 - previous;
+    const progress = advanceDrillBit(vehicle, material.hardness, Math.min(remaining, dt * model.drillSpeed / material.time));
+    if (progress <= 0) {
+      reason ||= 'bit';
+      continue;
+    }
+    if (progress < remaining) {
+      next.push({ ...cell, progress: previous + progress });
       continue;
     }
     if (!world.set(tx, ty, AIR)) {
@@ -240,18 +304,19 @@ function cut(vehicle, model, world, dt, hooks) {
 function updateChassis(vehicle, model, input, dt, world, hooks) {
   const requestedSteer = Math.max(-1, Math.min(1, input.x || 0));
   const requestedCut = Boolean(input.mine);
-  const requestedDescent = requestedCut && input.y > 0.2;
-  const energyRate = (requestedSteer || requestedDescent ? model.driveEnergy : 0) + (requestedCut ? model.cutEnergy : 0);
+  const readyCut = requestedCut && drillBitRemaining(vehicle) > 0;
+  const requestedDescent = readyCut && input.y > 0.2;
+  const energyRate = (requestedSteer || requestedDescent ? model.driveEnergy : 0) + (readyCut ? model.cutEnergy : 0);
   const powered = energyRate === 0 || !hooks.useEnergy || hooks.useEnergy(energyRate * dt);
   const steer = powered ? requestedSteer : 0;
   const descending = powered && requestedDescent;
-  vehicle.active = powered && requestedCut;
+  vehicle.active = powered && readyCut;
   if (steer) vehicle.facing = Math.sign(steer);
   vehicle.drillDiagonal = Boolean(descending && model.diagonal && Math.abs(steer) > 0.2);
   vehicle.drillDirection = descending ? 'down' : vehicle.facing < 0 ? 'left' : 'right';
   if (!vehicle.active) {
     vehicle.work = [];
-    setBlockReason(vehicle, powered ? '' : 'energy', hooks);
+    setBlockReason(vehicle, powered ? (requestedCut ? 'bit' : '') : 'energy', hooks);
   }
   const cutting = vehicle.active && cut(vehicle, model, world, dt, hooks);
   const feedFactor = cutting ? 0.3 : 0.62;
@@ -278,8 +343,11 @@ function updateChassis(vehicle, model, input, dt, world, hooks) {
     vehicle.vy = Math.min(430, vehicle.vy + GRAVITY * dt);
   }
   const down = vehicle.vy >= 0;
-  const surface = down ? rampSurface(world, vehicle.x, vehicle.width, vehicle.y + vehicle.height, 0,
+  const ramp = down ? rampSurface(world, vehicle.x, vehicle.width, vehicle.y + vehicle.height, 0,
     vehicle.vy * dt + (vehicle.grounded ? Math.abs(vehicle.vx) * dt : 0)) : Infinity;
+  const deck = down ? world.floor?.(vehicle.x, vehicle.x + vehicle.width, vehicle.y + vehicle.height,
+    vehicle.y + vehicle.height + vehicle.vy * dt) : null;
+  const surface = Math.min(ramp, deck ?? Infinity);
   let hit = moveAxis(vehicle, world, 'y', vehicle.vy * dt);
   if (Number.isFinite(surface) && (!hit || surface <= vehicle.y + vehicle.height)) {
     vehicle.y = surface - vehicle.height;
@@ -338,7 +406,9 @@ export function scanWorld(world, px, py, scannerId) {
       const tx = centerX + x;
       const ty = centerY + y;
       const id = world.get(tx, ty);
-      const signature = SIGNATURES[id];
+      const profile = ORE_PROFILES[id];
+      const category = profile?.kind === 'gem' ? 'crystal' : profile?.group === 'endgame' ? 'exotic' : profile?.kind;
+      const signature = SIGNATURES[id] ?? (profile && [category, MATERIALS[id].accent]);
       if (signature && (!basic || signature[0] === 'metal') && MATERIALS[id].hardness >= scan.minimum) {
         addMarker(markers, scan, tx, ty, signature[0], basic ? '#e5c074' : signature[1], distance);
       } else if (scan.cavities && id === AIR && ty > world.surfaceY(tx) + 5 && world.isSolid(tx, ty + 1)) {

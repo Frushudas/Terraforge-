@@ -1,11 +1,39 @@
 import { bodyIsBlocked } from './player.js';
 import { BUILD } from './industry.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS, PowerNetwork } from './power.js';
-import { TILE } from './world.js';
+import { TILE, WORLD_DEPTH } from './world.js';
 
 const failure = reason => ({ ok: false, reason });
 const samePoint = (a, b) => a.x === b.x && a.y === b.y;
 const tileAt = value => Math.floor(value / TILE);
+const DECK_EDGE = 0.001;
+const DECK_THICKNESS = 4;
+const MIN_RAIL_ROW = -64;
+const floorAt = (stationY, model) => (stationY + model.h) * TILE;
+const onDeck = (body, shaft, model) => body.x >= shaft.x * TILE - DECK_EDGE &&
+  body.x + body.width <= (shaft.x + model.w) * TILE + DECK_EDGE &&
+  Math.abs(body.y + body.height - shaft.floor) < 1.5;
+const withinRails = (shaft, y) => y >= shaft.topY && y <= shaft.bottomY;
+
+function stationReach(game, station) {
+  if (!LIFTS[station?.id] || game.factory.at(station.x, station.y) !== station) return false;
+  for (let col = 0; col < LIFTS[station.id].w; col++) {
+    if (game.canReach(station.x + col, station.y, 5)) return true;
+  }
+  return false;
+}
+
+function clearShaft(world, shaft, model, fromFloor, toFloor, height) {
+  const top = tileAt(Math.min(fromFloor, toFloor) - height + DECK_EDGE);
+  const bottom = tileAt(Math.max(fromFloor, toFloor) - DECK_EDGE);
+  if (!Number.isSafeInteger(top) || !Number.isSafeInteger(bottom) || bottom - top > WORLD_DEPTH - MIN_RAIL_ROW + 4) return false;
+  for (let y = top; y <= bottom; y++) {
+    for (let x = shaft.x; x < shaft.x + model.w; x++) {
+      if (world.isSolid(x, y)) return false;
+    }
+  }
+  return true;
+}
 
 export class Infrastructure {
   constructor(saved = {}) {
@@ -14,6 +42,9 @@ export class Infrastructure {
     this.handCell = saved.handCell ?? null;
     this.charging = (saved.charging ?? []).map(job => ({ ...job }));
     this.transit = saved.transit ? { ...saved.transit } : null;
+    if (Array.isArray(this.transit?.riders)) this.transit.riders = [...this.transit.riders];
+    this.shafts = (saved.shafts ?? []).map(shaft => ({ ...shaft }));
+    this.restoreLegacyRails = saved.shafts === undefined;
     this.drag = null;
     this.lastCellId = this.cells.reduce((highest, cell) => Math.max(highest, cell.id), 0);
   }
@@ -21,7 +52,8 @@ export class Infrastructure {
   snapshot() {
     return { initialized: true, links: this.network.snapshot(), cells: this.cells.map(cell => ({ ...cell })),
       handCell: this.handCell, charging: this.charging.map(job => ({ ...job })),
-      transit: this.transit ? { ...this.transit } : null };
+      shafts: this.shafts.map(shaft => ({ ...shaft })),
+      transit: this.transit ? { ...this.transit, riders: [...(this.transit.riders ?? [])] } : null };
   }
 
   cell(id) { return this.cells.find(cell => cell.id === id); }
@@ -36,7 +68,9 @@ export class Infrastructure {
 
   needsPower(machine) {
     if (CHARGERS[machine.id]) return this.charging.some(job => job.x === machine.x && job.y === machine.y);
-    return Boolean(this.transit && LIFTS[machine.id] && machine.x === this.transit.x && machine.y === this.transit.fromY);
+    const trip = this.transit;
+    return Boolean(trip && !trip.paused && LIFTS[machine.id] && machine.x === trip.x &&
+      machine.y === (trip.call ? trip.toY : trip.fromY));
   }
 
   detach(game, id) {
@@ -105,76 +139,247 @@ export class Infrastructure {
     });
   }
 
-  pruneJobs(game) {
+  pruneJobs(game, recoveryBag = null) {
     this.charging = this.charging.filter(job => CHARGERS[game.factory.at(job.x, job.y)?.id]);
+    const stations = game.factory.objects.filter(machine => LIFTS[machine.id]);
+    let moved = false;
+    this.shafts = this.shafts.filter(shaft => {
+      if (stations.some(station => station.x === shaft.x && station.id === shaft.id && withinRails(shaft, station.y))) return true;
+      if (recoveryBag) {
+        const rails = shaft.bottomY - shaft.topY;
+        const held = (recoveryBag.lift_rail ?? 0) + rails;
+        if (rails > 0 && Number.isSafeInteger(held)) recoveryBag.lift_rail = held;
+        const { riders, passenger } = this.liftOccupants(game, shaft);
+        for (const index of riders) game.parkRecoveredRig(game.vehicles[index]);
+        if (passenger && game.rig) game.syncRider();
+        else if (passenger) game.resetPosition();
+        moved ||= passenger || riders.length > 0;
+      }
+      return false;
+    });
     const trip = this.transit;
-    if (!trip) return;
+    if (trip) {
+      const from = game.factory.at(trip.x, trip.fromY);
+      const to = game.factory.at(trip.x, trip.toY);
+      if (!LIFTS[from?.id] || from.id !== to?.id) this.transit = null;
+    }
+    return moved;
+  }
+
+  restoreLifts(game) {
+    if (this.restoreLegacyRails) {
+      this.restoreLegacyRails = false;
+      for (const station of game.factory.objects) {
+        const model = LIFTS[station.id];
+        if (!model) continue;
+        const shaft = this.shaft(game, station);
+        shaft.topY = Math.min(shaft.topY, station.y);
+        shaft.bottomY = Math.max(shaft.bottomY, station.y);
+        shaft.floor = floorAt(shaft.topY, model);
+      }
+    }
+    const trip = this.transit;
+    if (!trip || Array.isArray(trip.riders)) return;
     const from = game.factory.at(trip.x, trip.fromY);
-    const to = game.factory.at(trip.x, trip.toY);
-    if (!LIFTS[from?.id] || from.id !== to?.id) this.transit = null;
+    const model = LIFTS[from?.id];
+    if (!model) { this.transit = null; return; }
+    const shaft = this.shaft(game, from);
+    const passenger = game.rig ?? game.player;
+    shaft.floor = Math.min(floorAt(shaft.bottomY, model), Math.max(floorAt(shaft.topY, model), passenger.y + passenger.height));
+    Object.assign(trip, { call: false, riders: game.rig ? [game.mounted] : [], passenger: true,
+      paused: false, align: !onDeck(passenger, shaft, model) });
+  }
+
+  shaft(game, station) {
+    const model = LIFTS[station?.id];
+    if (!model || game.factory.at(station.x, station.y) !== station) return null;
+    let shaft = this.shafts.find(item => item.id === station.id && item.x === station.x);
+    if (!shaft) {
+      shaft = { id: station.id, x: station.x, topY: station.y, bottomY: station.y, floor: floorAt(station.y, model) };
+      this.shafts.push(shaft);
+    }
+    return shaft;
+  }
+
+  liftFloor(game, left, right, bottom, nextBottom) {
+    let nearest = null;
+    for (const shaft of this.shafts) {
+      const { floor, x, id } = shaft;
+      if (right <= x * TILE || left >= (x + LIFTS[id].w) * TILE ||
+        floor < bottom - DECK_EDGE || floor > nextBottom + DECK_EDGE) continue;
+      if (nearest === null || floor < nearest) nearest = floor;
+    }
+    return nearest;
+  }
+
+  liftDeckAt(game, tx, ty) {
+    const floor = ty * TILE;
+    return this.liftFloor(game, tx * TILE, (tx + 1) * TILE, floor, floor) !== null;
+  }
+
+  extendLift(game, station, toY) {
+    if (!stationReach(game, station)) return failure('Move closer to the elevator controls.');
+    const shaft = this.shaft(game, station);
+    const model = LIFTS[shaft.id];
+    if (!Number.isSafeInteger(toY) || toY < MIN_RAIL_ROW || toY + model.h > WORLD_DEPTH) {
+      return failure('That rail endpoint lies outside the world.');
+    }
+    const topY = Math.min(shaft.topY, toY);
+    const bottomY = Math.max(shaft.bottomY, toY);
+    const count = (shaft.topY - topY) + (bottomY - shaft.bottomY);
+    if (!count) return failure('Rails already reach there.');
+    if (!Number.isSafeInteger(game.inventory.lift_rail) || game.inventory.lift_rail < count) {
+      return failure(`You need ${count} rail kits to reach that row.`);
+    }
+    const oldEdge = toY < shaft.topY ? shaft.topY : shaft.bottomY;
+    if (!clearShaft(game.world, shaft, model, floorAt(oldEdge, model), floorAt(toY, model), DECK_THICKNESS)) {
+      return failure('Excavate a clear shaft before extending the rails.');
+    }
+    game.inventory.lift_rail -= count;
+    Object.assign(shaft, { topY, bottomY });
+    return { ok: true, shaft, count };
   }
 
   liftStations(game, from) {
-    if (!LIFTS[from?.id]) return [];
-    return game.factory.objects.filter(to => to.id === from.id && to.x === from.x && to.y !== from.y)
+    const shaft = this.shaft(game, from);
+    if (!shaft) return [];
+    return game.factory.objects.filter(to => to.id === from.id && to.x === from.x && to.y !== from.y && withinRails(shaft, to.y))
       .sort((a, b) => a.y - b.y);
   }
 
+  liftOccupants(game, shaft) {
+    const model = LIFTS[shaft.id];
+    const riders = game.vehicles.flatMap((rig, index) => onDeck(rig, shaft, model) ? [index] : []);
+    const overloaded = riders.some(index => game.vehicles[index].width > model.capacity);
+    const passenger = game.rig ? riders.includes(game.mounted) : onDeck(game.player, shaft, model);
+    return { riders, passenger, overloaded };
+  }
+
+  liftHeight(game, { riders, passenger }) {
+    return Math.max(DECK_THICKNESS, passenger && !game.rig ? game.player.height : 0,
+      ...riders.map(index => game.vehicles[index]?.height ?? 0));
+  }
+
   liftPath(game, from, to) {
-    const model = LIFTS[from.id];
-    const body = game.rig ?? game.player;
-    const bottom = (stationY) => (stationY + model.h) * TILE;
-    const x = from.x * TILE + (model.w * TILE - body.width) / 2;
-    if (game.rig && body.width > model.capacity) return failure('This lift cannot carry the rig.');
-    const top = Math.min(bottom(from.y), bottom(to.y)) - body.height;
-    const floor = Math.max(bottom(from.y), bottom(to.y));
-    for (let ty = tileAt(top + 0.1); ty <= tileAt(floor - 0.1); ty++) {
-      for (let tx = from.x; tx < from.x + model.w; tx++) {
-        if (game.world.isSolid(tx, ty)) return failure('Excavate a clear shaft between stations.');
-      }
+    const shaft = this.shaft(game, from);
+    const model = LIFTS[from?.id];
+    if (!shaft || !withinRails(shaft, from.y) || !to || to.id !== from.id || to.x !== from.x || !withinRails(shaft, to.y)) {
+      return failure('Extend the rails to connect these stations.');
     }
-    return { ok: true, x, y: bottom(to.y) - body.height };
+    if (Math.abs(shaft.floor - floorAt(from.y, model)) > DECK_EDGE) return failure('Call the elevator to this station first.');
+    const { riders, passenger, overloaded } = this.liftOccupants(game, shaft);
+    if (overloaded || (game.rig && game.rig.width > model.capacity)) return failure('This elevator cannot carry the rig.');
+    if (!passenger) return failure('Board the elevator deck before traveling.');
+    if (!clearShaft(game.world, shaft, model, shaft.floor, floorAt(to.y, model), this.liftHeight(game, { riders, passenger }))) {
+      return failure('Excavate a clear shaft between stations.');
+    }
+    return { ok: true, riders, passenger };
   }
 
   startLift(game, from, toY) {
-    if (!LIFTS[from?.id] || this.transit || !game.canReach(from.x, from.y, 5)) return failure('Move to an open lift station.');
+    if (!stationReach(game, from)) return failure('Move closer to the elevator controls.');
+    if (this.transit) return failure('An elevator trip is already in progress.');
     const to = this.liftStations(game, from).find(station => station.y === toY);
-    if (!to) return failure('No matching station in this shaft.');
-    const result = this.liftPath(game, from, to);
-    if (!result.ok) return result;
-    this.transit = { x: from.x, fromY: from.y, toY };
+    if (!to) return failure('No connected station in this shaft.');
+    const route = this.liftPath(game, from, to);
+    if (!route.ok) return route;
+    const { riders, passenger } = route;
+    this.transit = { x: from.x, fromY: from.y, toY, call: false, riders, passenger, paused: false, align: false };
+    return { ok: true };
+  }
+
+  callLift(game, to) {
+    if (!stationReach(game, to)) return failure('Move closer to the elevator controls.');
+    if (this.transit) return failure('An elevator trip is already in progress.');
+    const shaft = this.shaft(game, to);
+    const model = LIFTS[shaft.id];
+    if (!withinRails(shaft, to.y)) return failure('Extend the rails to this station first.');
+    if (Math.abs(shaft.floor - floorAt(to.y, model)) <= DECK_EDGE) return failure('The elevator is already at this station.');
+    const from = this.liftStations(game, to).reduce((nearest, station) => !nearest ||
+      Math.abs(floorAt(station.y, model) - shaft.floor) < Math.abs(floorAt(nearest.y, model) - shaft.floor) ? station : nearest, null);
+    if (!from) return failure('Connect a second station first.');
+    const { riders, passenger, overloaded } = this.liftOccupants(game, shaft);
+    if (overloaded) return failure('A rig on the deck is too wide for this elevator.');
+    if (!clearShaft(game.world, shaft, model, shaft.floor, floorAt(to.y, model), this.liftHeight(game, { riders, passenger }))) {
+      return failure('Excavate a clear shaft between stations.');
+    }
+    this.transit = { x: to.x, fromY: from.y, toY: to.y, call: true, riders, passenger, paused: false, align: false };
+    return { ok: true };
+  }
+
+  stopLift() {
+    if (!this.transit || this.transit.paused) return failure('No moving elevator to pause.');
+    this.transit.paused = true;
+    return { ok: true };
+  }
+
+  resumeLift(game) {
+    const trip = this.transit;
+    if (!trip?.paused) return failure('No paused elevator to resume.');
+    const shaft = this.shaft(game, game.factory.at(trip.x, trip.fromY));
+    if (!shaft) return failure('The elevator station is missing.');
+    if (!trip.align) {
+      const { riders, passenger, overloaded } = this.liftOccupants(game, shaft);
+      if (overloaded) return failure('A rig on the deck is too wide for this elevator.');
+      Object.assign(trip, { riders, passenger });
+    }
+    trip.paused = false;
+    return { ok: true };
+  }
+
+  cancelLift() {
+    if (!this.transit) return failure('No active elevator trip.');
+    this.transit = null;
     return { ok: true };
   }
 
   advanceLift(game, dt) {
+    this.restoreLifts(game);
     const trip = this.transit;
-    if (!trip) return false;
+    if (!trip || trip.paused) return false;
     const from = game.factory.at(trip.x, trip.fromY);
     const to = game.factory.at(trip.x, trip.toY);
-    if (!from || !to || from.id !== to.id || !LIFTS[from.id]) {
-      this.transit = null;
+    const model = LIFTS[from?.id];
+    if (!model || to?.id !== from.id || from.y !== trip.fromY || to.y !== trip.toY) {
+      this.cancelLift();
       return false;
     }
-    if (!from.powered) return true;
-    const model = LIFTS[from.id];
-    const body = game.rig ?? game.player;
-    const x = from.x * TILE + (model.w * TILE - body.width) / 2;
-    const y = (to.y + model.h) * TILE - body.height;
-    const approach = (value, target, distance) => value + Math.sign(target - value) * Math.min(distance, Math.abs(target - value));
-    const nextX = approach(body.x, x, 110 * dt);
-    const nextY = Math.abs(nextX - x) < 0.01 ? approach(body.y, y, model.speed * dt) : body.y;
-    if (bodyIsBlocked(game.world, { ...body, x: nextX, y: nextY })) {
-      this.transit = null;
-      game.announce('Lift stopped at a blocked shaft.');
+    const shaft = this.shaft(game, from);
+    const actor = game.rig ?? game.player;
+    const carriesActor = game.rig ? trip.riders.includes(game.mounted) : trip.passenger;
+    if (!(trip.call ? to : from).powered) return carriesActor;
+    if (trip.align) {
+      const centeredX = shaft.x * TILE + (model.w * TILE - actor.width) / 2;
+      const nextX = actor.x + Math.sign(centeredX - actor.x) * Math.min(110 * dt, Math.abs(centeredX - actor.x));
+      if (bodyIsBlocked(game.world, { ...actor, x: nextX })) {
+        this.stopLift();
+        game.announce('Clear the elevator entrance before resuming.');
+        return false;
+      }
+      Object.assign(actor, { x: nextX, vx: 0, vy: 0 });
+      if (game.rig) game.syncRider();
+      if (nextX !== centeredX) return carriesActor;
+      trip.align = false;
+    }
+    const target = floorAt(to.y, model);
+    const floor = shaft.floor + Math.sign(target - shaft.floor) * Math.min(model.speed * dt, Math.abs(target - shaft.floor));
+    if (!clearShaft(game.world, shaft, model, shaft.floor, floor, this.liftHeight(game, trip))) {
+      this.stopLift();
+      game.announce('Elevator paused at a blocked shaft.');
       return false;
     }
-    Object.assign(body, { x: nextX, y: nextY, vx: 0, vy: 0 });
-    if (game.rig) game.syncRider();
-    if (nextY === y && nextX === x) {
-      this.transit = null;
-      game.announce('Lift arrived.');
+    shaft.floor = floor;
+    for (const index of trip.riders) {
+      const rig = game.vehicles[index];
+      if (rig) Object.assign(rig, { y: floor - rig.height, vx: 0, vy: 0, grounded: true, active: false, work: [] });
     }
-    return true;
+    if (carriesActor && game.rig) game.syncRider();
+    if (trip.passenger && !game.rig) Object.assign(game.player, { y: floor - game.player.height, vx: 0, vy: 0, grounded: true });
+    if (floor === target) {
+      this.cancelLift();
+      game.announce('Elevator arrived.');
+    }
+    return carriesActor;
   }
 
   clearOrphanLinks(game, bag = game.inventory) {

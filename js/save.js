@@ -1,15 +1,16 @@
-import { LIGHTS, SCANNERS, VEHICLES } from './equipment.js';
+import { DRILL_BITS, LIGHTS, SCANNERS, VEHICLES, defaultDrillBit } from './equipment.js';
 import { BUILD, resourceInfo, validateFactorySnapshot } from './industry.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS, PowerNetwork } from './power.js';
 import { TECHNOLOGIES, decodeReadingCode, upgradeLegacyUnlocks } from './research.js';
 import { PICKS } from './town.js';
 import {
-  CHUNK_SIZE, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH, isCalendarDate, isForegroundEdit,
+  CHUNK_SIZE, LEGACY_WORLD_GENERATION_VERSION, MAT, MATERIALS, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH,
+  WORLD_GENERATION_VERSION, WORLD_HALF_WIDTH, isCalendarDate, isForegroundEdit, validOreGenerationStart,
 } from './world.js';
 
 export const SAVE_VERSION = 5;
 export const GAME_VERSION = '1.1.0';
-export const WORLD_GENERATION_VERSION = 1;
+export { WORLD_GENERATION_VERSION };
 export const SAVE_FILENAME = 'terraforge-save.json';
 
 const LEGACY_KEY = 'terraforge.frontier.v1';
@@ -128,7 +129,7 @@ function inventoryCounts(value) {
 function recoveryCounts(value = {}) {
   const entries = Object.entries(record(value, 'recovery locker'));
   for (const [key, units] of entries) {
-    if (!own(BUILD, key) && !own(CABLES, key) && !resourceInfo(key)) invalid('recovery item identifier');
+    if (!own(BUILD, key) && !own(CABLES, key) && !own(DRILL_BITS, key) && !resourceInfo(key)) invalid('recovery item identifier');
     count(units, 'recovery item count');
   }
   return Object.fromEntries(entries);
@@ -137,17 +138,25 @@ function recoveryCounts(value = {}) {
 function validateFields(input, legacy) {
   const gameVersion = input.gameVersion ?? (legacy ? GAME_VERSION : undefined);
   if (typeof gameVersion !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)*$/.test(gameVersion)) invalid('game version');
-  const worldVersion = input.worldGenerationVersion ?? (legacy ? WORLD_GENERATION_VERSION : undefined);
+  const worldVersion = input.worldGenerationVersion ?? (legacy ? LEGACY_WORLD_GENERATION_VERSION : undefined);
   if (Number.isSafeInteger(worldVersion) && worldVersion > WORLD_GENERATION_VERSION) {
     throw new SaveError('future-world-version', 'This world requires a newer Terraforge world generator.');
   }
-  if (worldVersion !== WORLD_GENERATION_VERSION) invalid('world generation version');
+  if (worldVersion !== LEGACY_WORLD_GENERATION_VERSION && worldVersion !== WORLD_GENERATION_VERSION) {
+    invalid('world generation version');
+  }
   const world = record(input.world, 'world data');
   const player = record(input.player, 'player data');
   const stats = record(input.stats ?? (legacy ? {} : undefined), 'field statistics');
   const settings = record(input.settings ?? (legacy ? {} : undefined), 'settings');
   if (!Number.isSafeInteger(world.seed) && (typeof world.seed !== 'string' || !world.seed.trim())) invalid('world seed');
   const generation = count(world.generation ?? (legacy ? 0 : undefined), 'world generation');
+  const oreGenerationStart = world.oreGenerationStart === undefined && worldVersion === WORLD_GENERATION_VERSION
+    ? 0
+    : world.oreGenerationStart;
+  if (oreGenerationStart !== undefined && !validOreGenerationStart(oreGenerationStart, worldVersion, generation)) {
+    invalid('ore generation transition');
+  }
   const nextEarthquakeAt = date(world.nextEarthquakeAt ?? null, 'next earthquake date');
   const lastEarthquakeAt = date(world.lastEarthquakeAt ?? null, 'last earthquake date');
   if (nextEarthquakeAt === 0) invalid('next earthquake date');
@@ -173,6 +182,7 @@ function validateFields(input, legacy) {
       reinforced: chunkEdits(world.reinforced ?? [], 'terrain reinforcement',
         (tier, y) => Number.isInteger(tier) && tier >= 1 && tier <= 5 && y <= REINFORCEMENT_LIMIT),
       ...(background.length ? { background } : {}),
+      ...(oreGenerationStart === undefined ? {} : { oreGenerationStart }),
     },
     player: {
       x: range(player.x, -WORLD_HALF_WIDTH * TILE, WORLD_HALF_WIDTH * TILE, 'player horizontal position'),
@@ -221,7 +231,12 @@ function validateVehicles(source = [], mounted = null, withCells = true) {
     const { id, x, y, facing, cargo, cell = null } = record(entry, 'mining vehicle');
     if (typeof id !== 'string' || !own(VEHICLES, id)) invalid('vehicle model');
     if (facing !== -1 && facing !== 1) invalid('vehicle direction');
-    const { width, height, cargo: capacity } = VEHICLES[id];
+    const { width, height, cargo: capacity, hardness } = VEHICLES[id];
+    const hasBit = own(entry, 'bit');
+    if (hasBit !== own(entry, 'bitWear')) invalid('vehicle drill bit');
+    const bit = hasBit ? entry.bit : defaultDrillBit(hardness);
+    if (typeof bit !== 'string' || !own(DRILL_BITS, bit)) invalid('vehicle drill bit');
+    const bitWear = hasBit ? range(entry.bitWear, 0, DRILL_BITS[bit].durability, 'vehicle drill bit wear') : 0;
     const cargoEntries = Object.entries(record(cargo, 'vehicle cargo'));
     let loaded = 0;
     for (const [material, amount] of cargoEntries) {
@@ -236,6 +251,7 @@ function validateVehicles(source = [], mounted = null, withCells = true) {
       facing,
       cargo: Object.fromEntries(cargoEntries),
       cell: withCells && cell !== null ? cellSerial(cell, 'vehicle cell') : null,
+      bit, bitWear,
     };
   });
   return { vehicles, mounted };

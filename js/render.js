@@ -32,6 +32,7 @@ const EARTH_COLORS = {
   GNEISS: ['#494653', '#504951', '#424651', '#66606a', '#32333e'],
   SLATE: ['#313945', '#3b4150', '#343947', '#48576a', '#282c39'],
   MANTLE_ROCK: ['#483c47', '#4b3b4b', '#403642', '#664c57', '#332d37'],
+  ABYSSAL_ROCK: ['#292b35', '#302e39', '#282b34', '#403d4b', '#20242d'],
   BEDROCK: ['#272c38', '#292e38', '#242b34', '#373b4a', '#1b2029'],
 };
 
@@ -41,6 +42,69 @@ const ORE_COLORS = {
   GOLD: ['#c5a15b', '#fbe389'], QUARTZ: ['#bbb4b0', '#fae4da'],
   TITANIUM: ['#7583ac', '#a8bbfb'], PLATINUM: ['#97bdc3', '#d8fcf0'],
   CRYSTAL: ['#7d9ed9', '#a9ebe3'], EXOTIC: ['#a670be', '#ec9afa'],
+};
+
+const ORE_SHAPES = {
+  clump: {
+    silhouette: [[0, 3], [3, 0], [8, 1], [10, 4], [8, 9], [4, 10], [0, 8]],
+    face: [[1, 3], [3, 1], [8, 2], [9, 4], [5, 6], [1, 5]],
+  },
+  sheet: {
+    silhouette: [[0, 8], [5, 1], [10, 0], [9, 4], [4, 10], [1, 10]],
+    face: [[1, 8], [6, 2], [9, 1], [8, 3], [3, 9]],
+  },
+  pebble: {
+    silhouette: [[0, 5], [2, 1], [6, 0], [10, 3], [9, 8], [5, 10], [1, 8]],
+    face: [[1, 5], [3, 2], [6, 1], [9, 4], [5, 5], [3, 6]],
+  },
+  needle: {
+    silhouette: [[0, 8], [4, 2], [8, 0], [10, 5], [7, 9], [3, 10]],
+    face: [[2, 8], [5, 3], [8, 1], [8, 5], [5, 9]],
+  },
+  facet: {
+    silhouette: [[0, 4], [3, 0], [7, 0], [10, 4], [6, 10], [4, 10]],
+    face: [[1, 4], [3, 1], [7, 1], [8, 4], [5, 8], [4, 4]],
+  },
+  vein: {
+    silhouette: [[0, 6], [2, 4], [5, 5], [8, 0], [10, 2], [7, 8], [4, 8], [2, 10]],
+    face: [[1, 6], [3, 5], [5, 6], [8, 1], [9, 2], [6, 7], [3, 7]],
+  },
+  prism: {
+    silhouette: [[0, 4], [3, 1], [6, 0], [10, 3], [9, 7], [5, 10], [2, 9]],
+    face: [[1, 4], [4, 2], [6, 1], [9, 3], [7, 5], [5, 9], [4, 5]],
+  },
+};
+
+const ORE_CENTERS = [[6, 6], [17, 7], [12, 16], [20, 19], [4, 18], [11, 10]];
+
+const ORE_FORMATIONS = {
+  tin: ['sheet', 4, 7, 4],
+  sulfur: ['clump', 3, 5, 6],
+  zinc: ['pebble', 5, 4, 3],
+  nickel: ['clump', 3, 7, 4],
+  lead: ['pebble', 2, 9, 6],
+  cobalt: ['vein', 3, 8, 4],
+  manganese: ['needle', 4, 4, 6],
+  bauxite: ['pebble', 5, 5, 4],
+  tungsten: ['needle', 2, 5, 10],
+  lithium: ['sheet', 3, 7, 4],
+  chromium: ['sheet', 4, 6, 3],
+  uranium: ['vein', 3, 6, 6],
+  iridium: ['facet', 2, 5, 6],
+  diamond: ['facet', 2, 8, 9],
+  ruby: ['needle', 3, 5, 9],
+  sapphire: ['facet', 2, 9, 7],
+  emerald: ['needle', 2, 6, 10],
+  osmium: ['pebble', 3, 8, 5],
+  palladium: ['sheet', 3, 7, 5],
+  neodymium: ['vein', 2, 9, 7],
+  voidstone: ['prism', 2, 10, 9],
+  aetherium: ['needle', 3, 6, 11],
+  cryonite: ['facet', 2, 9, 10],
+  infernium: ['vein', 2, 10, 8],
+  gravitium: ['clump', 2, 10, 8],
+  chronium: ['sheet', 3, 9, 6],
+  frushudium: ['prism', 1, 13, 14],
 };
 
 const CRACK_PATHS = [
@@ -240,6 +304,43 @@ function drawConstructionSprite(ctx, key, variation) {
   return true;
 }
 
+function shadeColor(color, brightness, lift = 0) {
+  const hex = Number.parseInt(color.slice(1), 16);
+  const channels = [16, 8, 0].map(shift => clamp(Math.round(((hex >> shift) & 255) * brightness + lift), 0, 255));
+  return `rgb(${channels.join(',')})`;
+}
+
+function drawOreDeposit(ctx, material, profile, seed, variation) {
+  const [shape, count, baseWidth, baseHeight] = profile;
+  const { silhouette, face } = ORE_SHAPES[shape];
+  const { accent, color } = material;
+  const shadow = shadeColor(color, .64);
+  const darkFace = shadeColor(accent, .66);
+  const glint = shadeColor(accent, .87, 43);
+  const faceCenter = face.reduce(([x, y], [px, py]) => [x + px / face.length, y + py / face.length], [0, 0]);
+  for (let i = 0; i < count; i++) {
+    const [centerX, centerY] = ORE_CENTERS[(i + variation) % ORE_CENTERS.length];
+    const width = baseWidth + Math.floor(hash(i, 11, seed) * 3);
+    const height = baseHeight + Math.floor(hash(i, 12, seed) * 2);
+    const x = Math.round(clamp(centerX - width / 2 + hash(i, 13, seed) * 3 - 1, 1, TILE - width - 2));
+    const y = Math.round(clamp(centerY - height / 2 + hash(i, 14, seed) * 3 - 1, 1, TILE - height - 2));
+    const flip = hash(i, 15, seed) < .5;
+    const scale = ([px, py]) => [x + width * (flip ? 10 - px : px) / 10, y + height * py / 10];
+    polygon(ctx, silhouette.map(point => {
+      const [px, py] = scale(point);
+      return [px + 1, py + 1];
+    }), shadow);
+    polygon(ctx, silhouette.map(scale), darkFace);
+    polygon(ctx, face.map(scale), accent);
+    const [accentX, accentY] = scale(faceCenter);
+    rect(ctx, Math.floor(accentX), Math.floor(accentY), 1, 1, accent);
+    if (height >= 7) {
+      const [glintX, glintY] = scale(face[1]);
+      rect(ctx, Math.round(glintX), Math.round(glintY), 1, 1, glint);
+    }
+  }
+}
+
 function makeTerrainSprite(id, variation) {
   const canvas = spriteCanvas(TILE);
   const ctx = canvas.getContext('2d');
@@ -247,8 +348,10 @@ function makeTerrainSprite(id, variation) {
   if (drawConstructionSprite(ctx, material?.key, variation)) return canvas;
   const key = material?.key?.toUpperCase().replace(/-/g, '_');
   const ore = ORE_COLORS[key];
-  const palette = EARTH_COLORS[key] ?? (ore ? EARTH_COLORS.SOFT_STONE : EARTH_COLORS.DIRT);
-  const rock = ore || (EARTH_COLORS[key] && key !== 'DIRT' && key !== 'SAND' && key !== 'CLAY');
+  const profile = ORE_FORMATIONS[material?.key];
+  const palette = profile ? [.93, 1, .9, 1.16, .79].map(brightness => shadeColor(material.color, brightness))
+    : EARTH_COLORS[key] ?? (ore ? EARTH_COLORS.SOFT_STONE : EARTH_COLORS.DIRT);
+  const rock = profile || ore || (EARTH_COLORS[key] && key !== 'DIRT' && key !== 'SAND' && key !== 'CLAY');
   const fill = palette[variation % 3];
   const seed = id * 16 + variation;
   rect(ctx, 0, 0, TILE, TILE, fill);
@@ -275,7 +378,9 @@ function makeTerrainSprite(id, variation) {
     const width = 1 + Math.floor(hash(i, 4, seed) * (rock ? 5 : 3));
     rect(ctx, x, y, width, i % 4 === 0 ? 2 : 1, i % 3 === 0 ? palette[3] : palette[4]);
   }
-  if (ore) {
+  if (profile) {
+    drawOreDeposit(ctx, material, profile, seed, variation);
+  } else if (ore) {
     for (let i = 0; i < 3 + variation % 2; i++) {
       const x = 4 + Math.floor(hash(i, 5, seed) * 17);
       const y = 3 + Math.floor(hash(i, 6, seed) * 18);
@@ -735,35 +840,51 @@ function drawLiftStation(ctx, x, y, build, active) {
   rect(ctx, x + width - 5, y + 2, 4, height - 3, '#4f5c69');
   rect(ctx, x + 3, y + 4, 1, height - 6, build.color);
   rect(ctx, x + width - 4, y + 4, 1, height - 6, build.color);
-  rect(ctx, x + 1, y + height - 4, width - 2, 3, '#515955');
-  rect(ctx, x + 4, y + height - 4, width - 8, 1, '#c2b49a');
+  rect(ctx, x + 2, y + 1, width - 4, 2, '#667887');
+  rect(ctx, x + 2, y + height - 4, 4, 3, '#a79170');
+  rect(ctx, x + width - 6, y + height - 4, 4, 3, '#a79170');
   rect(ctx, x + 5, y + 3, 4, 4, '#323d44');
   rect(ctx, x + 6, y + 4, 2, 2, active ? '#c1e39e' : '#9a8161');
 }
 
-function drawTransit(ctx, game, actor, bounds) {
+function drawLiftRail(ctx, world, tx, x, top, bottom) {
+  for (let ty = Math.floor(top / TILE); ty * TILE < bottom; ty++) {
+    if (world.isSolid(tx, ty)) continue;
+    const railTop = Math.max(top, ty * TILE);
+    const railBottom = Math.min(bottom, (ty + 1) * TILE);
+    rect(ctx, x, railTop, 3, railBottom - railTop, '#4d6170');
+    rect(ctx, x + 1, railTop, 1, railBottom - railTop, '#81929f');
+    const joint = ty * TILE + 8;
+    if (joint >= railTop && joint + 2 < railBottom) rect(ctx, x, joint, 3, 2, '#a4aaa0');
+  }
+}
+
+function drawLiftShafts(ctx, game, bounds) {
   const trip = game.transit;
-  if (!trip) return;
-  const station = game.factory?.at(trip.x, trip.fromY);
-  const build = BUILD[station?.id];
-  if (build?.kind !== 'lift') return;
-  const x = trip.x * TILE;
-  const width = build.w * TILE;
-  if (x + width < bounds.left || x > bounds.right) return;
-  const minY = Math.max(bounds.top, Math.min(trip.fromY, trip.toY) * TILE);
-  const maxY = Math.min(bounds.bottom, (Math.max(trip.fromY, trip.toY) + build.h) * TILE);
-  if (maxY > minY) {
-    rect(ctx, x + 2, minY, 2, maxY - minY, '#79889a');
-    rect(ctx, x + width - 4, minY, 2, maxY - minY, '#79889a');
+  const powerStation = trip && game.factory?.at(trip.x, trip.call ? trip.toY : trip.fromY);
+  for (const shaft of game.infrastructure?.shafts ?? []) {
+    const build = BUILD[shaft.id];
+    if (build?.kind !== 'lift') continue;
+    const x = shaft.x * TILE;
+    const width = build.w * TILE;
+    if (x + width <= bounds.left || x >= bounds.right) continue;
+    const top = Math.max(bounds.top, shaft.topY * TILE);
+    const bottom = Math.min(bounds.bottom, (shaft.bottomY + build.h) * TILE);
+    if (bottom > top) {
+      drawLiftRail(ctx, game.world, shaft.x, x + 2, top, bottom);
+      drawLiftRail(ctx, game.world, shaft.x + build.w - 1, x + width - 5, top, bottom);
+    }
+    const floor = shaft.floor;
+    if (floor + 4 < bounds.top || floor > bounds.bottom) continue;
+    rect(ctx, x, floor, width, 4, '#45535c');
+    rect(ctx, x + 1, floor, width - 2, 1, build.color);
+    for (let offset = 4; offset < width - 4; offset += 8) {
+      rect(ctx, x + offset, floor + 2, 3, 1, '#cfb17d');
+    }
+    const traveling = powerStation?.id === shaft.id && trip.x === shaft.x && trip.fromY >= shaft.topY && trip.fromY <= shaft.bottomY;
+    const powered = traveling && !trip.paused && powerStation.powered;
+    rect(ctx, x + width - 5, floor + 2, 3, 1, powered ? '#c1e39e' : traveling ? '#ca9c64' : '#829390');
   }
-  const floor = Math.round(actor.y + actor.height);
-  if (floor < bounds.top - 6 || floor > bounds.bottom + 6) return;
-  rect(ctx, x + 1, floor - 4, width - 2, 5, '#46535b');
-  rect(ctx, x + 2, floor - 4, width - 4, 1, build.color);
-  for (let offset = 5; offset < width - 4; offset += 8) {
-    rect(ctx, x + offset, floor - 2, 3, 2, '#cfb17d');
-  }
-  rect(ctx, x + 2, floor - 8, 4, 4, station.powered ? '#c1e39e' : '#ca9c64');
 }
 
 function drawFreight(ctx, x, y, info) {
@@ -1455,6 +1576,7 @@ export class Renderer {
       if (bounds.left < 188 && bounds.right > 26) drawSurfaceSign(ctx, game.world, clock);
     }
     this.terrain(game.world, bounds, lights);
+    drawLiftShafts(ctx, game, bounds);
     for (const object of factoryObjectsNear(game.factory, bounds)) {
       const build = BUILD[object.id];
       if (!build || object.x * TILE > bounds.right || (object.x + build.w) * TILE < bounds.left
@@ -1466,7 +1588,6 @@ export class Renderer {
       const cable = CABLES[link.id];
       if (cable) drawCable(ctx, link, bounds, cable.color, 1.5 + cable.rank * .28, false, network.utilization?.(link));
     }
-    drawTransit(ctx, game, actor, bounds);
     drawCracks(ctx, game.mining);
     for (const rig of game.vehicles ?? []) {
       const model = VEHICLES[rig.id];

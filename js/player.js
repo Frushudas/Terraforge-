@@ -109,6 +109,17 @@ function moveVertical(world, player, dt, drop) {
   const left = tileAt(player.x + EDGE);
   const right = tileAt(player.x + player.width - EDGE);
   player.grounded = false;
+  const floor = descending
+    ? world.floor?.(player.x, player.x + player.width, player.y + player.height, next + player.height)
+    : null;
+  if (descending) {
+    if (Number.isFinite(floor) && floor <= ty * TILE + EDGE) {
+      player.y = floor - player.height;
+      player.grounded = true;
+      player.vy = 0;
+      return;
+    }
+  }
   for (let tx = left; tx <= right; tx++) {
     const tile = world.get(tx, ty);
     const platform = descending && !drop && isPlatform(tile)
@@ -120,8 +131,9 @@ function moveVertical(world, player, dt, drop) {
     return;
   }
   if (descending) {
-    const surface = rampSurface(world, player.x, player.width, player.y + player.height, 0,
+    const ramp = rampSurface(world, player.x, player.width, player.y + player.height, 0,
       next - player.y + (wasGrounded ? Math.abs(player.vx) * dt : 0));
+    const surface = Math.min(ramp, floor ?? Infinity);
     if (Number.isFinite(surface)) {
       player.y = surface - player.height;
       player.grounded = true;

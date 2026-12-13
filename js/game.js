@@ -1,12 +1,12 @@
 import { AIR, MAT, MATERIALS, TILE, World } from './world.js';
 import { FieldAudio } from './audio.js';
-import { LIGHTS, SCANNERS, VEHICLES, cargoCount, createVehicle, scanWorld, stepVehicle } from './equipment.js';
+import { DRILL_BITS, LIGHTS, SCANNERS, VEHICLES, cargoCount, createVehicle, installDrillBit, scanWorld, stepVehicle } from './equipment.js';
 import { BUILD, Factory, constructionKitForTile, resourceInfo } from './industry.js';
 import { Infrastructure } from './infrastructure.js';
 import { bodyIsBlocked, clearLine, createPlayer, stepPlayer, tileOverlapsBody } from './player.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS } from './power.js';
 import { redeemReading, requiredTechnology, unlockTechnology } from './research.js';
-import { GAME_VERSION, SAVE_VERSION, WORLD_GENERATION_VERSION } from './save.js';
+import { GAME_VERSION, SAVE_VERSION } from './save.js';
 import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quoteKits, quotePurchase, quoteSale, shopFootprint } from './town.js';
 
 export const START_SEED = 'TF-0248';
@@ -15,7 +15,7 @@ export const kitDefinition = id => Object.hasOwn(BUILD, id) ? BUILD[id] : Object
 const RESCUE_COOLDOWN = 180;
 const MAX_PARTICLES = 150;
 const EFFICIENT_FACTORY = Object.freeze({ efficiency: 0.75 });
-const START_KITS = Object.freeze({ ladder: 12, block: 10, platform: 6, lamp: 3, crate: 1 });
+const START_KITS = Object.freeze({ ladder: 12, block: 10, platform: 6, lamp: 3, crate: 1, bit_standard: 1 });
 const tileAt = value => Math.floor(value / TILE);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const count = value => Number.isSafeInteger(value) ? Math.max(0, value) : 0;
@@ -24,11 +24,11 @@ const increment = value => Math.min(Number.MAX_SAFE_INTEGER, value + 1);
 export class Game {
   constructor(saved = {}, seed = START_SEED, now = Date.now()) {
     saved ??= {};
-    this.world = new World(seed, saved.world, now);
+    this.world = new World(seed, saved.world, now, saved.worldGenerationVersion);
     this.player = createPlayer(saved.player);
     this.inventory = Object.create(null);
     for (const [key, amount] of Object.entries(saved.inventory ?? {})) {
-      if ((resourceInfo(key) || kitDefinition(key)) && count(amount)) this.inventory[key] = amount;
+      if ((resourceInfo(key) || kitDefinition(key) || Object.hasOwn(DRILL_BITS, key)) && count(amount)) this.inventory[key] = amount;
     }
     if (!saved.kitGranted) {
       for (const [id, quantity] of Object.entries(START_KITS)) {
@@ -38,8 +38,9 @@ export class Game {
     this.factory = new Factory(saved.factory);
     this.movementWorld = {
       isSolid: (x, y) => this.world.isSolid(x, y),
-      get: (x, y) => this.movementTile(x, y),
-      set: (x, y, id) => this.virtualDeck(x, y) ? false : this.world.set(x, y, id),
+      get: (x, y) => this.world.get(x, y),
+      set: (x, y, id) => this.world.set(x, y, id),
+      floor: (...bounds) => this.infrastructure.liftFloor(this, ...bounds),
     };
     this.factoryElapsed = 0;
     this.recovery = { ...saved.recovery };
@@ -49,12 +50,14 @@ export class Game {
     this.eventNotice = '';
     this.vehicles = (saved.vehicles ?? []).filter(vehicle => VEHICLES[vehicle.id]).map(vehicle => ({
       ...createVehicle(vehicle.id, vehicle.x, vehicle.y), facing: vehicle.facing, cargo: { ...vehicle.cargo }, cell: vehicle.cell ?? null,
+      ...(vehicle.bit ? { bit: vehicle.bit, bitWear: vehicle.bitWear } : {}),
     }));
     this.mounted = this.vehicles[saved.mounted] ? saved.mounted : null;
     this.gear = { light: 'basic', lights: ['basic'], scanner: null, scanners: [], energy: 100, ...saved.gear };
     this.gear.lights = [...this.gear.lights];
     this.gear.scanners = [...this.gear.scanners];
     this.infrastructure = new Infrastructure(saved.infrastructure);
+    this.infrastructure.restoreLifts(this);
     this.scan = null;
     this.scanCooldown = 0;
     this.buildMode = false;
@@ -103,16 +106,14 @@ export class Game {
 
   get transit() { return this.infrastructure.transit; }
 
+  get ridingLift() {
+    const trip = this.transit;
+    return this.rig ? Boolean(trip?.riders.includes(this.mounted)) : Boolean(trip?.passenger);
+  }
+
   get cablePreview() { return this.infrastructure.cablePreview; }
 
   get cableMode() { return this.buildMode && Object.hasOwn(CABLES, this.buildKit); }
-
-  virtualDeck(x, y) {
-    const station = this.factory.at(x, y - 1);
-    return Boolean(station && LIFTS[station.id] && station.y + LIFTS[station.id].h === y && this.world.get(x, y) === AIR);
-  }
-
-  movementTile(x, y) { return this.virtualDeck(x, y) ? MAT.PLATFORM : this.world.get(x, y); }
 
   get handBattery() { return this.infrastructure.cell(this.infrastructure.handCell); }
 
@@ -228,7 +229,7 @@ export class Game {
     return {
       version: SAVE_VERSION,
       gameVersion: GAME_VERSION,
-      worldGenerationVersion: WORLD_GENERATION_VERSION,
+      worldGenerationVersion: this.world.worldGenerationVersion,
       world: this.world.snapshot(),
       player: { x: this.player.x, y: this.player.y, facing: this.player.facing },
       inventory: { ...this.inventory },
@@ -240,7 +241,8 @@ export class Game {
       recovery: { ...this.recovery },
       infrastructure: this.infrastructure.snapshot(),
       research: { points: this.research.points, unlocked: this.research.unlocked.slice(), redeemed: this.research.redeemed.slice() },
-      vehicles: this.vehicles.map(({ id, x, y, facing, cargo, cell }) => ({ id, x, y, facing, cargo: { ...cargo }, cell })),
+      vehicles: this.vehicles.map(({ id, x, y, facing, cargo, cell, bit, bitWear }) =>
+        ({ id, x, y, facing, cargo: { ...cargo }, cell, bit, bitWear })),
       mounted: this.mounted,
       gear: { ...this.gear, energy: this.handheldCharge, lights: this.gear.lights.slice(), scanners: this.gear.scanners.slice() },
       stats: { ...this.stats },
@@ -281,9 +283,10 @@ export class Game {
 
   researchTech(id) {
     if (!this.nearbyShop?.research) return { ok: false, reason: 'Visit the Research Center east of Rustwater.' };
-    const result = unlockTechnology(this.research, id);
+    const result = unlockTechnology(this.research, id, this.inventory);
     if (result.ok) {
       this.research = result.research;
+      for (const [key, amount] of result.materials) this.inventory[key] -= amount;
       this.audio.confirm();
     }
     return result;
@@ -371,7 +374,7 @@ export class Game {
 
   buyBattery(id) {
     const model = BATTERIES[id];
-    if (!model || !this.nearbyShop?.batteries?.includes(id)) return { ok: false, reason: 'Visit Frame & Rail for batteries.' };
+    if (!model || !this.nearbyShop?.batteries?.includes(id)) return { ok: false, reason: 'Visit Machine Parts Shop or Frame & Rail.' };
     if (this.credits < model.cost) return { ok: false, reason: 'More Credits are required for this battery.' };
     const cell = this.infrastructure.addCell(id);
     if (!cell) return { ok: false, reason: 'Battery inventory is full.' };
@@ -379,6 +382,27 @@ export class Game {
     if (model.kind === 'small' && !this.handBattery) this.infrastructure.handCell = cell.id;
     this.audio.confirm();
     return { ok: true, model, cell };
+  }
+
+  buyPart(id) {
+    const item = DRILL_BITS[id];
+    if (!item || !this.nearbyShop?.parts?.includes(id)) return { ok: false, reason: 'Visit the Machine Parts Shop.' };
+    const locked = this.researchGate('part', id);
+    if (locked) return locked;
+    if (this.credits < item.cost) return { ok: false, reason: 'More Credits are required for this part.' };
+    const quantity = (this.inventory[id] ?? 0) + 1;
+    if (!Number.isSafeInteger(quantity)) return { ok: false, reason: 'This part stack is full.' };
+    this.credits -= item.cost;
+    this.inventory[id] = quantity;
+    this.audio.confirm();
+    return { ok: true, item };
+  }
+
+  fitRigBit(rig, id) {
+    if (!rig || this.nearbyRig !== rig) return { ok: false, reason: 'Move close to the rig.' };
+    const result = installDrillBit(rig, id, this.inventory);
+    if (result.ok) this.audio.confirm();
+    return result;
   }
 
   buySurveyGear(kind, id) {
@@ -491,6 +515,8 @@ export class Game {
         hardness: 'This formation needs a stronger rig.',
         protected: 'Shop foundations are protected.',
         energy: 'Battery depleted. Swap the pack or use a charger.',
+        bit: 'Drill bit worn out. Fit a replacement from the Machine Parts Shop.',
+        'bit-hardness': 'Fit a harder drill bit for this formation.',
       }[reason]),
     });
     if (rig.active || Math.abs(rig.vx) > 2) this.audio.motor(rig.active);
@@ -498,7 +524,7 @@ export class Game {
   }
 
   selectKit(id) {
-    if (this.rig || !kitDefinition(id)) return false;
+    if (this.rig || !kitDefinition(id) || id === 'lift_rail') return false;
     this.buildKit = id;
     this.buildMode = true;
     this.removeMode = false;
@@ -519,6 +545,9 @@ export class Game {
     if (!this.canReach(tx, ty, 5.5, this.constructionSight)) return { ...preview, reason: 'Move closer to a clear placement site.' };
     if (this.removeMode) {
       const check = this.factory.removalPreview(tx, ty, this.world, { background: Boolean(build.background) });
+      if (check.object && LIFTS[check.object.id] && this.transit?.x === check.object.x) {
+        return { ...preview, reason: 'Finish the elevator trip before removing a station.' };
+      }
       return { ...preview, valid: check.ok, object: check.object, reason: check.reason };
     }
     for (let dy = 0; dy < build.h; dy++) {
@@ -552,6 +581,7 @@ export class Game {
       if (!this.removeMode) {
         this.stats.placed = increment(this.stats.placed);
         if (result.object) this.stats.machines = increment(this.stats.machines);
+        if (LIFTS[result.object?.id]) this.infrastructure.shaft(this, result.object);
       }
       this.player.building = 0.28;
       this.audio.confirm();
@@ -624,7 +654,7 @@ export class Game {
     const changed = this.world.tickCalendar(now, () => {
       recovered += this.factory.onQuake(this.world, this.recovery);
       this.infrastructure.clearOrphanLinks(this, this.recovery);
-      this.infrastructure.pruneJobs(this);
+      moved = this.infrastructure.pruneJobs(this, this.recovery) || moved;
       moved = this.ensureSafePosition() || moved;
       if (moved) this.infrastructure.transit = null;
     });

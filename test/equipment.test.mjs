@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cargoCount, createVehicle, scanWorld, stepVehicle, VEHICLES } from '../js/equipment.js';
+import {
+  DRILL_BITS, VEHICLES, advanceDrillBit, cargoCount, createVehicle, defaultDrillBit,
+  drillBitRemaining, installDrillBit, scanWorld, stepVehicle,
+} from '../js/equipment.js';
 import { createPlayer, stepPlayer } from '../js/player.js';
 import { AIR, MAT, MATERIALS, TILE } from '../js/world.js';
 
@@ -191,6 +194,64 @@ test('battery depletion stops controls but allows gravity and ground collision',
   assert.deepEqual(reasons, ['energy']);
   assert.equal(world.get(0, 0), MAT.DIRT);
   assert.equal(cargoCount(vehicle), 0);
+});
+
+test('bit grades preserve rig capability and denser rock wears the same cutter faster', () => {
+  assert.deepEqual(Object.values(DRILL_BITS).map(bit => bit.hardness), [3, 5, 7, 8, 9]);
+  for (const model of Object.values(VEHICLES)) assert.ok(DRILL_BITS[defaultDrillBit(model.hardness)].hardness >= model.hardness);
+  const soft = createVehicle('earthbreaker', 0, 0);
+  const hard = createVehicle('earthbreaker', 0, 0);
+  assert.equal(advanceDrillBit(soft, 2, 0.5), 0.5);
+  assert.equal(advanceDrillBit(hard, 8, 0.5), 0.5);
+  assert.ok(hard.bitWear > soft.bitWear);
+  assert.equal(advanceDrillBit(hard, Infinity, 1), 0);
+});
+
+test('driving does not wear bits and a broken bit disables cutting until an actual replacement is used', () => {
+  const world = terrain((x, y) => y >= 0 ? MAT.DIRT : AIR);
+  const model = VEHICLES.mini;
+  const vehicle = createVehicle(model.id, 0, -model.height);
+  for (let i = 0; i < 10; i++) stepVehicle(vehicle, { x: 1 }, frame, world);
+  assert.equal(vehicle.bitWear, 0);
+  vehicle.bitWear = DRILL_BITS[vehicle.bit].durability - 0.0001;
+  const reasons = [];
+  for (let i = 0; i < 20; i++) stepVehicle(vehicle, { y: 1, mine: true }, frame, world,
+    { onBlocked: reason => reasons.push(reason) });
+  assert.equal(drillBitRemaining(vehicle), 0);
+  assert.equal(cargoCount(vehicle), 0);
+  assert.deepEqual(reasons, ['bit']);
+  const x = vehicle.x;
+  for (let i = 0; i < 10; i++) stepVehicle(vehicle, { x: 1, mine: true }, frame, world);
+  assert.ok(vehicle.x > x);
+  assert.equal(vehicle.active, false);
+
+  const inventory = { bit_reinforced: 1 };
+  assert.equal(installDrillBit(vehicle, 'bit_standard', inventory).ok, false);
+  assert.equal(drillBitRemaining(vehicle), 0);
+  assert.equal(installDrillBit(vehicle, 'bit_reinforced', inventory).ok, true);
+  assert.equal(inventory.bit_reinforced, 0);
+  assert.equal(drillBitRemaining(vehicle), DRILL_BITS.bit_reinforced.durability);
+  for (let i = 0; i < 40; i++) stepVehicle(vehicle, { y: 1, mine: true }, frame, world);
+  assert.ok(cargoCount(vehicle) > 0);
+  assert.ok(vehicle.bitWear > 0);
+});
+
+test('Worldeater needs an experimental bit to excavate grade-nine minerals', () => {
+  const world = terrain((x, y) => y >= 0 ? MAT.CHRONIUM : AIR);
+  const vehicle = createVehicle('earthbreaker', 0, -VEHICLES.earthbreaker.height);
+  assert.equal(vehicle.bit, 'bit_experimental');
+  const inventory = { bit_diamond: 1, bit_experimental: 1 };
+  const input = { y: 1, mine: true };
+  const reasons = [];
+  assert.equal(installDrillBit(vehicle, 'bit_diamond', inventory).ok, true);
+  for (let i = 0; i < 60; i++) stepVehicle(vehicle, input, frame, world, { onBlocked: reason => reasons.push(reason) });
+  assert.deepEqual(reasons, ['bit-hardness']);
+  assert.equal(vehicle.bitWear, 0);
+  assert.equal(cargoCount(vehicle), 0);
+  assert.equal(installDrillBit(vehicle, 'bit_experimental', inventory).ok, true);
+  for (let i = 0; i < 60; i++) stepVehicle(vehicle, input, frame, world);
+  assert.ok(vehicle.cargo.chronium > 0);
+  assert.ok(vehicle.bitWear > 0);
 });
 
 test('scanner reports approximate signatures based on capability', () => {

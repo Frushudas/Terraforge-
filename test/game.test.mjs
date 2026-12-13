@@ -4,6 +4,7 @@ import { Game } from '../js/game.js';
 import { createVehicle, VEHICLES } from '../js/equipment.js';
 import { clearLine } from '../js/player.js';
 import { TECHNOLOGIES, makeReadingCode, requiredTechnology } from '../js/research.js';
+import { sellersFor } from '../js/town.js';
 import { MAT, TILE, World } from '../js/world.js';
 
 const idle = { x: 0, y: 0, mine: false, run: false };
@@ -239,7 +240,9 @@ test('survey gear widens the headlamp and shows time-limited, approximate return
   assert.equal(game.scanCooldown, 0);
   game.player.x = -186;
   assert.equal(game.buySurveyGear('scanner', 'radar').ok, false);
-  assert.equal(game.redeemCode(makeReadingCode(60, 'TEST0007')).ok, true);
+  for (let chapter = 1; chapter <= 5; chapter++) {
+    assert.equal(game.redeemCode(makeReadingCode(100, `SURVEY0${chapter}`)).ok, true);
+  }
   game.player.x = 1333;
   function study(id) {
     for (const required of TECHNOLOGIES[id].requires) study(required);
@@ -258,7 +261,8 @@ test('reading rewards persist and research unlocks paid equipment without conver
   const game = new Game({ credits: 1500 });
   game.player.x = -1715;
   assert.match(game.buyPick('electric').reason, /Research/);
-  const code = makeReadingCode(15, 'BOOK0015');
+  const code = makeReadingCode(100, 'BOOK0015');
+  assert.equal(game.redeemCode(makeReadingCode(100, 'BOOK0016')).ok, true);
   assert.equal(game.redeemCode(code).ok, true);
   assert.equal(game.credits, 1500);
   assert.match(game.researchTech('deep_hand_tools').reason, /Research Center/);
@@ -266,14 +270,14 @@ test('reading rewards persist and research unlocks paid equipment without conver
   assert.equal(game.researchTech('powered_cutting').ok, false);
   assert.equal(game.researchTech('deep_hand_tools').ok, true);
   assert.equal(game.researchTech('powered_cutting').ok, true);
-  assert.equal(game.research.points, 1);
+  assert.equal(game.research.points, 25);
   game.player.x = -1715;
   assert.equal(game.buyPick('electric').ok, true);
   assert.equal(game.credits, 0);
   const restored = new Game(game.snapshot());
   assert.equal(restored.pick.id, 'electric');
   assert.equal(restored.redeemCode(code.toLowerCase()).ok, false);
-  assert.equal(restored.research.points, 1);
+  assert.equal(restored.research.points, 25);
 });
 
 test('dragged cable actively charges a depleted battery and removal recovers the cable', () => {
@@ -313,8 +317,8 @@ test('dragged cable actively charges a depleted battery and removal recovers the
   assert.ok(restored.handheldCharge > 10);
 });
 
-test('the Atlas carries the whole mounted rig to a selected station and holds it there', () => {
-  const game = new Game({ inventory: { lift_atlas: 3, generator_mk2: 1, coal: 1 } });
+test('the heavy freight elevator carries the whole mounted rig to a selected station and holds it there', () => {
+  const game = new Game({ inventory: { lift_atlas: 3, lift_rail: 12, generator_mk2: 1, coal: 1 } });
   for (let x = 20; x < 26; x++) for (let y = -8; y <= 9; y++) game.world.set(x, y, MAT.AIR);
   for (const y of [-3, 5, 9]) assert.equal(game.factory.place('lift_atlas', 20, y, 1, game.world, game.inventory).ok, true);
   assert.equal(game.factory.place('generator_mk2', 17, -3, 1, game.world, game.inventory).ok, true);
@@ -328,6 +332,7 @@ test('the Atlas carries the whole mounted rig to a selected station and holds it
   game.vehicles.push(rig);
   game.mounted = 0;
   game.syncRider();
+  assert.equal(game.infrastructure.extendLift(game, origin, 9).ok, true);
   assert.deepEqual(game.infrastructure.liftStations(game, origin).map(station => station.y), [5, 9]);
   assert.equal(game.infrastructure.startLift(game, origin, 5).ok, true);
   advance(game, 30);
@@ -370,4 +375,35 @@ test('an overdue earthquake settles the terrain and recovers buried machines wit
   assert.equal(restored.collectRecovery(), true);
   assert.equal(restored.collectRecovery(), false);
   assert.equal(restored.inventory.copper, 4);
+});
+
+test('every equipment licence opens a real shop purchase for Credits', () => {
+  for (const technology of Object.values(TECHNOLOGIES)) {
+    if (technology.legacy) continue;
+    const { kind, id } = technology.unlocks[0];
+    if (kind === 'passive') continue;
+    const [shop] = sellersFor(kind, id);
+    assert.ok(shop, `${technology.name} has no seller`);
+    const game = new Game({ credits: 1_000_000_000, inventory: technology.samples,
+      research: { points: technology.cost, unlocked: technology.requires } });
+    const buy = {
+      build: () => game.buyKits(id, 1),
+      vehicle: () => game.buyRig(id),
+      pick: () => game.buyPick(id),
+      light: () => game.buySurveyGear(kind, id),
+      scanner: () => game.buySurveyGear(kind, id),
+      part: () => game.buyPart(id),
+    };
+    game.player.x = shop.doorX - game.player.width / 2;
+    assert.equal(buy[kind]().ok, false, `${id} must be locked before research`);
+    game.player.x = 1333;
+    assert.equal(game.researchTech(technology.id).ok, true, technology.id);
+    for (const key of Object.keys(technology.samples)) assert.equal(game.inventory[key], 0);
+    assert.equal(game.credits, 1_000_000_000);
+    game.player.x = shop.doorX - game.player.width / 2;
+    const bought = buy[kind]();
+    assert.equal(bought.ok, true, `${id} at ${shop.name}: ${bought.reason}`);
+    assert.ok(game.credits < 1_000_000_000);
+    assert.equal(game.research.points, 0);
+  }
 });

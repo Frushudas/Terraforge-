@@ -50,7 +50,7 @@ export class UI {
       'touch-trade', 'touch-trade-label', 'touch-mine', 'touch-place', 'touch-place-label', 'touch-place-icon',
       'build-hud', 'build-selection', 'build-instruction', 'build-toggle', 'build-rotate', 'build-catalogue',
       'build-place', 'build-replace', 'build-remove',
-      'field-tools', 'scan-action', 'scan-key', 'scan-timer', 'drill-energy', 'drill-energy-value',
+      'field-tools', 'scan-action', 'scan-key', 'scan-timer', 'drill-energy', 'drill-energy-value', 'drill-wear', 'drill-wear-value',
       'objective-title', 'objective-description', 'objective-progress', 'progress-track', 'progress-fill',
       'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-categories', 'dialog-content', 'dialog-actions',
       'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
@@ -198,7 +198,7 @@ export class UI {
       this.pauseButton.title = `${pauseLabel} (Esc)`;
       els['pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     }
-    this.renderInstruments(state.scanner, state.scanCooldown, state.drillEnergy, paused);
+    this.renderInstruments(state, paused);
     this.renderBuild(state, paused);
     this.renderHint(state.hint, paused ? null : state.nearbyShop);
     if (state.objective) this.renderObjective(state.objective);
@@ -206,13 +206,14 @@ export class UI {
     if (state.hotbar) this.renderHotbar(state.hotbar, state.selected);
   }
 
-  renderInstruments(scanner, scanCooldown, drillEnergy, paused) {
+  renderInstruments({ scanner, scanCooldown, drillEnergy, drillWear }, paused) {
     const els = this.elements;
     const ready = Boolean(scanner) && !paused;
     const hasBattery = Number.isFinite(drillEnergy) && !paused;
+    const hasBit = Number.isFinite(drillWear) && !paused;
     const seconds = Number.isFinite(scanCooldown) ? Math.max(0, Math.ceil(scanCooldown)) : 0;
     const button = els['scan-action'];
-    els['field-tools'].hidden = !ready && !hasBattery;
+    els['field-tools'].hidden = !ready && !hasBattery && !hasBit;
     button.hidden = !ready;
     button.disabled = !ready || seconds > 0;
     els['drill-energy'].hidden = !hasBattery;
@@ -221,6 +222,14 @@ export class UI {
       els['drill-energy'].classList.toggle('low', charge <= 15);
       if (els['drill-energy'].getAttribute('aria-valuenow') !== String(charge)) els['drill-energy'].setAttribute('aria-valuenow', charge);
       text(els['drill-energy-value'], `${charge}%`);
+    }
+    const meter = els['drill-wear'];
+    meter.hidden = !hasBit;
+    if (hasBit) {
+      const remaining = Math.max(0, Math.min(100, Math.round(drillWear)));
+      meter.classList.toggle('low', remaining <= 15);
+      meter.setAttribute('aria-valuenow', remaining);
+      text(els['drill-wear-value'], `${remaining}%`);
     }
     if (!ready) return;
     const name = typeof scanner === 'string' ? scanner : scanner.name;

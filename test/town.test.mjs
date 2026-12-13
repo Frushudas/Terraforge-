@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { VEHICLES } from '../js/equipment.js';
 import { BUILD } from '../js/industry.js';
 import { createPlayer } from '../js/player.js';
 import { FIELD_PICK, PICKS, SHOPS, districtAt, nearbyShop, pavedTile, quoteKits, quotePurchase, quoteSale, unitPrice } from '../js/town.js';
@@ -48,6 +49,28 @@ test('Frame & Rail sells every structural kit at its registry price', () => {
     assert.equal(order.inventory[build.id], 5);
     assert.equal(order.credits, 0);
   }
+});
+
+test('Rustwater stocks both early elevator tiers and Highland sells the larger models', () => {
+  const hardware = shop('rustwater-hardware');
+  const rustwater = shop('rustwater-machinery');
+  const highland = shop('highland-machinery');
+  for (const id of ['lift_personnel', 'lift_cargo']) {
+    const budget = BUILD[id].cost * 2 + BUILD.lift_rail.cost * 24;
+    assert.ok(budget < VEHICLES.mini.cost, id);
+    assert.equal(quoteKits(rustwater, id, 1, budget, {}).ok, true);
+    assert.equal(quoteKits(highland, id, 1, budget, {}).ok, false);
+  }
+  for (const id of ['lift_industrial', 'lift_high_speed', 'lift_atlas']) {
+    const budget = BUILD[id].cost;
+    assert.equal(quoteKits(highland, id, 1, budget, {}).ok, true);
+    assert.equal(quoteKits(rustwater, id, 1, budget, {}).ok, false);
+  }
+  for (const supplier of [hardware, rustwater, highland]) {
+    assert.equal(quoteKits(supplier, 'lift_rail', 5, BUILD.lift_rail.cost * 5, {}).ok, true);
+  }
+  assert.ok(BUILD.lift_cargo.capacity >= VEHICLES.mini.width);
+  assert.ok(BUILD.lift_atlas.capacity >= VEHICLES.earthbreaker.width);
 });
 
 test('exchanges quote raw materials, retain other inventory, and pay exact totals', () => {

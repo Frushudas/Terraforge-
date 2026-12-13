@@ -1,5 +1,5 @@
 import { MATERIALS, TILE } from './world.js';
-import { LIGHTS, SCANNERS, TOOLS } from './equipment.js';
+import { DRILL_BITS, LIGHTS, SCANNERS, TOOLS } from './equipment.js';
 import { BUILD, RESOURCE_PRODUCTS, resourceInfo } from './industry.js';
 import { BATTERIES, CABLES } from './power.js';
 
@@ -28,6 +28,11 @@ export const SHOPS = Object.freeze([
     id: 'rustwater-survey', name: 'Survey Station', type: 'technology', district: 'Rustwater Outpost',
     x: -250, y: -90, w: 142, h: 90, doorX: -179,
     lamps: Object.freeze(Object.keys(LIGHTS).filter(id => id !== 'basic')), scanners: Object.freeze(Object.keys(SCANNERS)),
+  }),
+  Object.freeze({
+    id: 'rustwater-parts', name: 'Machine Parts Shop', type: 'machinery', district: 'Rustwater Outpost',
+    x: -94, y: -82, w: 120, h: 82, doorX: -34,
+    parts: Object.freeze(Object.keys(DRILL_BITS)), batteries: Object.freeze(Object.keys(BATTERIES)),
   }),
   Object.freeze({
     id: 'rustwater-outfitter', name: 'Rustwater Supply', type: 'outfitter', district: 'Rustwater Outpost',
@@ -77,6 +82,13 @@ export const SHOPS = Object.freeze([
 ]);
 
 const shopById = new Map(SHOPS.map(shop => [shop.id, shop]));
+const STOCK_KEYS = Object.freeze({ pick: 'picks', vehicle: 'rigs', build: 'kits', light: 'lamps',
+  scanner: 'scanners', battery: 'batteries', part: 'parts' });
+
+export function sellersFor(kind, id) {
+  const key = STOCK_KEYS[kind];
+  return key ? SHOPS.filter(shop => shop[key]?.includes(id)) : [];
+}
 const tradeGoods = new Map([...MATERIALS.filter(material => material.value > 0).map(material => [material.key, material]),
   ...Object.entries(RESOURCE_PRODUCTS)]);
 const registeredShop = shop => shopById.get(shop?.id);

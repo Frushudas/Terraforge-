@@ -18,8 +18,8 @@ A Cloud workspace preview is available while its server is running. Publish the 
 | Aim and mine | Point and hold the left mouse button |
 | Interact with a nearby shop, machine, or rig | E |
 | Toggle Build mode | B |
-| Place selected construction | Right-click |
-| Rotate construction or toggle removal | R or X |
+| Apply the selected construction action | Right-click or right-drag |
+| Rotate construction, toggle Replace, or toggle Remove | R, V, or X |
 | Pulse the equipped mineral scanner | Q |
 | Select a hotbar slot | 1–8 |
 | Inventory | Tab |
@@ -35,7 +35,9 @@ Hold Mine on a reachable tile until it breaks. The ladder at Rustwater reaches c
 
 ## Build a worksite
 
-Each world receives a starter kit of blocks, platforms, ladders, lamps, and a storage crate once. Enter Build mode and select a piece from your pack. Aim at a reachable tile and check the placement preview before placing it. Use removal mode to reclaim placed pieces for your next build. The same controls work above ground and in excavated rooms. **Frame & Rail** at Rustwater sells more supplies.
+Each world receives a starter kit of blocks, platforms, ladders, lamps, and a storage crate. Open the **Build** catalogue to choose a piece by category. Switch between **Place**, **Replace**, and **Remove**. Replace swaps a constructed foreground tile and returns the old kit. Right-drag on a computer or drag on the world with touch to build across adjacent tiles. A touch tap aims and the **Place** button applies the current action. Removing machinery requires confirmation.
+
+**Frame & Rail** sells additional materials. Rotate vehicle ramps to match the slope, stack door panels and use **Interact** to open them, or place a background wall behind machinery. Protect underground rooms from earthquakes with bracing.
 
 ## Process minerals
 
@@ -55,7 +57,7 @@ Visit **Rig Works** in Rustwater to buy a mining rig. Approach a parked rig, use
 
 - **Fit and charge batteries.** Buy cells at **Frame & Rail**. Fit a small cell to a handheld drill in Inventory, or fit a compatible vehicle pack while near a rig. Connect a charger to a fueled generator, open its controls, and choose **Charge**. The cell charges during active play and is available to fit when full.
 - **Connect power.** Select a cable kit in Build mode and drag from one installed machine to another. Cable grades determine reach, depth, and load. A charger or lift must have a powered route of the required grade.
-- **Travel by lift.** Place matching Personnel, Cargo, or Atlas stations in one clear vertical shaft. Wire the stations, open a station, and choose **Travel**. Cargo carries compact rigs, and Atlas carries larger ones.
+- **Travel by elevator.** Buy an early elevator at **Foundry Supply** and rail kits at **Frame & Rail**. Place at least two matching stations in a clear shaft, wire them, and choose **Extend rails** at a station. Call the car, steer onto the deck, and select a destination. Light cargo carries the entry rig. Larger and faster elevators are available at **Mill Supply** after research.
 
 ## Explore deeper
 

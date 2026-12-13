@@ -12,6 +12,7 @@ test('reading code format matches independent CRC-16/CCITT-FALSE test vectors', 
     [1, '00000000', 'TF1-01-00000000-B6D3'],
     [15, 'RUST0428', 'TF1-0F-RUST0428-8783'],
     [60, 'AB12CD34', 'TF1-1O-AB12CD34-5227'],
+    [100, 'CHAP0001', 'TF1-2S-CHAP0001-E589'],
   ];
   for (const [points, nonce, code] of examples) {
     assert.equal(makeReadingCode(points, nonce), code);
@@ -26,13 +27,13 @@ test('reading code format matches independent CRC-16/CCITT-FALSE test vectors', 
 test('invalid format, transcription errors and out-of-range rewards are rejected', () => {
   for (const code of [
     null, 'TF2-0F-RUST0428-8783', 'TF1-0F-RUST0428-8784', 'TF1-0E-RUST0428-8783',
-    'TF1-00-AB12CD34-035E', 'TF1-1P-AB12CD34-9000', 'TF1-0F-RUſT0428-8783',
+    'TF1-00-AB12CD34-035E', 'TF1-2T-AB12CD34-45CF', 'TF1-0F-RUſT0428-8783',
   ]) {
     const result = decodeReadingCode(code);
     assert.equal(result.ok, false);
     assert.equal(typeof result.reason, 'string');
   }
-  for (const points of [0, 61, 8.5, '8', Infinity]) {
+  for (const points of [0, 101, 8.5, '8', Infinity]) {
     assert.throws(() => makeReadingCode(points, 'RUST0428'), RangeError);
   }
   for (const nonce of ['SHORT', 'A-B1CD34', 'AB12CD34Z', 'ＡB12CD34', null]) {
@@ -67,7 +68,8 @@ test('redemption is pure, canonicalizes code history, rejects reused nonces and 
 });
 
 test('technology unlocks spend points once and leave the prior research and history intact', () => {
-  const reading = redeemReading(emptyResearch, makeReadingCode(16, 'RUST0430')).research;
+  const chapter = redeemReading(emptyResearch, makeReadingCode(100, 'RUST0430')).research;
+  const reading = redeemReading(chapter, makeReadingCode(100, 'RUST0431')).research;
   const calledTooSoon = unlockTechnology(reading, 'powered_cutting');
   assert.equal(calledTooSoon.ok, false);
   assert.match(calledTooSoon.reason, /Deep hand tools/);
@@ -78,15 +80,15 @@ test('technology unlocks spend points once and leave the prior research and hist
   const first = unlockTechnology(reading, 'deep_hand_tools');
   assert.equal(first.ok, true);
   assert.equal(first.technology, TECHNOLOGIES.deep_hand_tools);
-  assert.equal(first.research.points, 10);
-  assert.equal(reading.points, 16);
+  assert.equal(first.research.points, 125);
+  assert.equal(reading.points, 200);
   assert.deepEqual(first.research.redeemed, reading.redeemed);
   assert.notEqual(first.research.redeemed, reading.redeemed);
   assert.equal(unlockTechnology(first.research, 'deep_hand_tools').ok, false);
 
   const second = unlockTechnology(first.research, 'powered_cutting');
   assert.equal(second.ok, true);
-  assert.equal(second.research.points, 2);
+  assert.equal(second.research.points, 25);
   assert.deepEqual(second.research.unlocked, ['deep_hand_tools', 'powered_cutting']);
   assert.deepEqual(first.research.unlocked, ['deep_hand_tools']);
 });
@@ -155,10 +157,10 @@ test('starter equipment stays open while each advanced model has a distinct lice
 });
 
 test('new research unlocks one model and leaves adjacent categories locked', () => {
-  const research = { ...emptyResearch, points: 100, unlocked: ['deep_hand_tools', 'powered_cutting'] };
+  const research = { ...emptyResearch, points: 200, unlocked: ['deep_hand_tools', 'powered_cutting'] };
   const result = unlockTechnology(research, 'heavy_excavation');
   assert.ok(result.ok);
-  assert.equal(result.research.points, 88);
+  assert.equal(result.research.points, 50);
   assert.deepEqual(result.research.unlocked.slice(2), [requiredTechnology('pick', 'heavyDrill').id]);
   assert.ok(!result.research.unlocked.includes(requiredTechnology('vehicle', 'industrial').id));
   assert.equal(unlockTechnology(result.research, 'deep_excavation').ok, false);
@@ -185,4 +187,14 @@ test('migrating old bundled licences preserves every previously unlocked item ex
   }
   assert.equal(upgraded.includes('leviathan_licence'), false);
   assert.equal(TECHNOLOGIES.percussion_mining.legacy, true);
+});
+
+test('a chapter funds an early upgrade path and the deepest licence needs several chapters', () => {
+  const reading = redeemReading(emptyResearch, 'TF1-2S-CHAP0001-E589');
+  assert.equal(reading.research.points, 100);
+  const passenger = unlockTechnology(reading.research, 'personnel_lift_licence');
+  const cargo = unlockTechnology(passenger.research, 'cargo_lift_licence');
+  assert.equal(cargo.research.points, 10);
+  assert.equal(unlockTechnology(cargo.research, 'industrial_elevator_licence').ok, false);
+  assert.ok(TECHNOLOGIES.geological_extraction.cost >= 300);
 });

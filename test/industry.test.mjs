@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BUILD, Factory, acceptsMaterial, constructionKitForTile, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
+import { DRILL_BITS } from '../js/equipment.js';
+import { BUILD, Factory, acceptsMaterial, constructionKitForTile, minerBitStatus, resourceInfo, validateFactorySnapshot } from '../js/industry.js';
 import { CHARGERS, LIFTS, PowerNetwork } from '../js/power.js';
 import { SHOPS, quoteSale } from '../js/town.js';
-import { MAT, MATERIALS, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
+import { MAT, MATERIALS, ORE_PROFILES, World, REINFORCEMENT_LIMIT, TILE, WORLD_DEPTH, WORLD_HALF_WIDTH } from '../js/world.js';
 
 function advance(factory, world, seconds, canExcavate, options) {
   for (let frame = 0; frame < seconds * 30; frame++) factory.step(1 / 30, world, canExcavate, options);
@@ -12,7 +13,7 @@ function advance(factory, world, seconds, canExcavate, options) {
 test('a powered mining line consumes its vein and makes ingots', () => {
   const world = new World('factory-line');
   const factory = new Factory();
-  const bag = { miner: 1, belt: 1, crusher: 1, furnace: 1, crate: 1, generator: 1, coal: 1 };
+  const bag = { miner: 1, belt: 1, crusher: 1, furnace: 1, crate: 1, generator: 1, coal: 1, bit_standard: 1 };
   const minerX = -8;
   for (let y = 0; y < BUILD.miner.reach; y++) world.set(minerX, y, y < 3 ? MAT.COPPER : MAT.AIR);
   for (const [id, offset] of [['generator', -2], ['miner', 0], ['belt', 1], ['crusher', 2], ['furnace', 3], ['crate', 4]]) {
@@ -251,7 +252,7 @@ test('factory snapshots reject invalid footprints and oversized machine inventor
 test('a miner stops at protected ground without skipping to the layer below', () => {
   const world = new World('protected-extraction');
   const factory = new Factory();
-  const bag = { miner: 1, generator: 1, coal: 1 };
+  const bag = { miner: 1, generator: 1, coal: 1, bit_standard: 1 };
   for (let y = 0; y < 3; y++) world.set(-8, y, MAT.COPPER);
   const paved = (x, y) => x !== -8 || y >= 2;
   assert.equal(factory.place('miner', -8, -1, 1, world, bag, null, paved).ok, false);
@@ -267,6 +268,83 @@ test('a miner stops at protected ground without skipping to the layer below', ()
   assert.equal(world.get(-8, 2), MAT.COPPER);
   assert.equal(factory.at(-8, -1).status, 'Protected ground');
   assert.deepEqual(factory.at(-8, -1).output, ['copper']);
+});
+
+test('automatic miners fit stocked bits and wear them only on completed extraction', () => {
+  const world = new World('stationary-bit-wear');
+  const factory = new Factory();
+  const bag = { miner: 3, generator: 1, bit_standard: 2, coal: 1 };
+  assert.ok(world.set(-8, 0, MAT.COPPER));
+  assert.ok(world.set(-6, 0, MAT.GRANITE));
+  const soft = factory.place('miner', -8, -1, 1, world, bag).object;
+  const hard = factory.place('miner', -6, -1, 1, world, bag).object;
+  const bare = factory.place('miner', -4, -1, 1, world, bag).object;
+  assert.equal(soft.bit, 'bit_standard');
+  assert.equal(hard.bit, 'bit_standard');
+  assert.equal(bare.bit, null);
+  assert.equal(bag.bit_standard, 0);
+  assert.equal(minerBitStatus(bare).status, 'Needs drill bit');
+  assert.ok(factory.place('generator', -10, -1, 1, world, bag).ok);
+  assert.equal(factory.replaceBit(-10, -1, 'bit_standard', bag).ok, false);
+  advance(factory, world, 2);
+  assert.equal(soft.bitWear, 0);
+  assert.equal(hard.bitWear, 0);
+
+  assert.ok(factory.insert(-10, -1, 'coal', 1, bag).ok);
+  advance(factory, world, 0.5);
+  assert.ok(soft.progress > 0);
+  assert.equal(soft.bitWear, 0);
+  assert.equal(hard.bitWear, 0);
+  advance(factory, world, 0.75);
+  assert.deepEqual(soft.output, ['copper']);
+  assert.deepEqual(hard.output, ['granite']);
+  assert.ok(hard.bitWear > soft.bitWear);
+  assert.ok(soft.bitWear > 0);
+  assert.equal(bare.status, 'Needs drill bit');
+  assert.deepEqual(new Factory(factory.snapshot()).snapshot(), factory.snapshot());
+});
+
+test('a worn miner stops outputting new ore, transfers its last packet, and can restart', () => {
+  const world = new World('stationary-bit-replacement');
+  const factory = new Factory([
+    { id: 'miner', x: -8, y: -1, dir: 1, bit: 'bit_standard', bitWear: DRILL_BITS.bit_standard.durability - 0.1 },
+    { id: 'generator', x: -10, y: -1, dir: 1, fuel: 10 },
+    { id: 'crate', x: -7, y: -1, dir: 1 },
+  ]);
+  const bag = { bit_reinforced: 1 };
+  assert.ok(world.set(-8, 0, MAT.COPPER));
+  assert.ok(world.set(-8, 1, MAT.COPPER));
+  assert.ok(world.set(-8, 2, MAT.GRANITE));
+  advance(factory, world, 3);
+  const miner = factory.at(-8, -1);
+  assert.equal(miner.status, 'Drill bit worn out');
+  assert.equal(miner.active, false);
+  assert.equal(minerBitStatus(miner).remaining, 0);
+  assert.equal(world.get(-8, 1), MAT.COPPER);
+  assert.deepEqual(factory.at(-7, -1).buffer, ['copper']);
+  assert.equal(factory.replaceBit(-8, -1, 'bit_standard', bag).ok, false);
+  assert.equal(factory.replaceBit(-8, -1, 'bit_reinforced', bag).ok, true);
+  assert.deepEqual(bag, { bit_reinforced: 0 });
+  assert.equal(miner.bitWear, 0);
+  advance(factory, world, 1.5);
+  assert.deepEqual(factory.at(-7, -1).buffer, ['copper', 'copper']);
+  assert.equal(factory.remove(-8, -1, bag, world).ok, true);
+  assert.equal(bag.bit_reinforced, 0);
+  assert.equal(factory.place('miner', -6, -1, 1, world, bag).object.bit, null);
+});
+
+test('legacy miners get rated bits and only miners accept persisted drill state', () => {
+  const legacy = { id: 'miner_mk3', x: -8, y: -1, dir: 1 };
+  const restored = validateFactorySnapshot([legacy])[0];
+  assert.equal(restored.bit, 'bit_experimental');
+  assert.equal(restored.bitWear, 0);
+  assert.equal(minerBitStatus(new Factory([legacy]).at(-8, -1)).remaining, DRILL_BITS.bit_experimental.durability);
+  assert.throws(() => validateFactorySnapshot([{ ...legacy, bit: 'invented', bitWear: 0 }]), /drill bit/i);
+  assert.throws(() => validateFactorySnapshot([{ ...legacy, bit: null, bitWear: 1 }]), /drill bit/i);
+  assert.throws(() => validateFactorySnapshot([{ ...legacy, bit: 'bit_standard', bitWear: Infinity }]), /drill bit/i);
+  assert.throws(() => validateFactorySnapshot([{ ...legacy, id: 'crate', bit: 'bit_standard', bitWear: 0 }]), /drill bit/i);
+  const crate = new Factory([{ ...legacy, id: 'crate' }]).snapshot()[0];
+  assert.equal(Object.hasOwn(crate, 'bit'), false);
 });
 
 test('queued fuel is conserved during idle time and machine recovery is safe to retry', () => {
@@ -486,6 +564,46 @@ test('refining creates a distinctly priced product and efficient power lowers fu
   assert.ok(resourceInfo('refined_crystal').value > 80 * resourceInfo('refined_copper').value);
 });
 
+test('every expansion ore flows through all three processors and sells at the exchange', () => {
+  const world = new World('expanded-ore-line');
+  const exchange = SHOPS.find(shop => shop.type === 'exchange');
+  const factory = new Factory();
+  const bag = { generator_mk2: 1, crusher: 1, furnace: 1, refinery: 1, crate: 1, coal: 1 };
+  for (const [id, x] of [['generator_mk2', -10], ['crusher', -7], ['furnace', -6], ['refinery', -5], ['crate', -3]]) {
+    assert.equal(factory.place(id, x, -1, 1, world, bag).ok, true, id);
+  }
+  assert.equal(factory.insert(-10, -1, 'coal', 1, bag).ok, true);
+
+  const ores = Object.values(ORE_PROFILES).filter(ore => ore.id >= MAT.TIN);
+  assert.equal(ores.length, 27);
+  for (const { id, group, kind } of ores) {
+    const raw = MATERIALS[id];
+    const crushed = resourceInfo(`crushed_${raw.key}`);
+    const fired = resourceInfo(crushed.next);
+    const refined = resourceInfo(fired.next);
+    assert.equal(refined.key, `refined_${raw.key}`);
+    assert.equal(refined.group, group);
+    assert.equal(refined.kind, kind);
+    const forms = [raw, crushed, fired, refined];
+    for (const item of forms) {
+      const sale = quoteSale(exchange, { [item.key]: 1 }, 0);
+      assert.equal(sale.ok, true, item.key);
+      assert.equal(sale.credits, item.value);
+    }
+    assert.ok(forms.every((item, index) => !index || item.value > forms[index - 1].value), raw.key);
+
+    bag[raw.key] = 1;
+    assert.equal(factory.insert(-7, -1, raw.key, 1, bag).ok, true);
+    advance(factory, world, 5);
+    assert.deepEqual(factory.at(-3, -1).buffer, [refined.key], raw.key);
+    assert.equal(factory.collect(-3, -1, bag).count, 1);
+    assert.equal(bag[refined.key], 1);
+  }
+  assert.equal(resourceInfo('copper_ingot').value, 35);
+  assert.equal(resourceInfo('refined_copper').value, 4200);
+  assert.equal(resourceInfo('refined_exotic').value, 625000);
+});
+
 test('nine miner tiers progress to full depth while preserving legacy positions', () => {
   const ids = ['miner', 'miner_mk2', 'burrow', 'badger', 'rockjaw_miner', 'stonebreaker', 'leviathan_miner', 'abyss', 'miner_mk3'];
   const tiers = Object.values(BUILD).filter(build => build.kind === 'miner');
@@ -509,7 +627,7 @@ test('advanced extraction needs a valid cable rank and legacy machines keep loca
   const world = new World('ranked-extraction');
   const factory = new Factory();
   const network = new PowerNetwork();
-  const bag = { badger: 1, generator: 1, coal: 1, crusher: 1, copper: 1 };
+  const bag = { badger: 1, generator: 1, coal: 1, crusher: 1, copper: 1, bit_standard: 1 };
   const from = { x: -11, y: -1 };
   const to = { x: -7, y: -2 };
   assert.equal(world.set(to.x, 0, MAT.COPPER), true);
@@ -564,4 +682,30 @@ test('chargers and lifts reserve real power only when requested', () => {
   assert.equal(lift.status, 'Lift powered');
   assert.deepEqual(lift.output, []);
   assert.deepEqual(new Factory(factory.snapshot()).snapshot(), factory.snapshot());
+});
+
+test('all five elevator models use machine footprints and rails stay a station supply', () => {
+  const expected = ['lift_personnel', 'lift_cargo', 'lift_industrial', 'lift_high_speed', 'lift_atlas'];
+  assert.deepEqual(Object.keys(LIFTS), expected);
+  const factory = new Factory();
+  const world = new World('elevator-models');
+  for (const [index, id] of expected.entries()) {
+    const model = LIFTS[id];
+    const kit = BUILD[id];
+    assert.equal(kit.kind, 'lift');
+    assert.equal(kit.minCable, model.rank);
+    assert.equal(kit.w, model.w);
+    assert.equal(kit.h, model.h);
+    const x = index * 6 + 4;
+    const bag = { [id]: 1 };
+    const installed = factory.place(id, x, -1, 1, world, bag);
+    assert.equal(installed.ok, true, id);
+    assert.equal(factory.at(x + kit.w - 1, -1), installed.object);
+  }
+  assert.deepEqual(new Factory(factory.snapshot()).snapshot(), factory.snapshot());
+  const bag = { lift_rail: 4 };
+  assert.match(factory.place('lift_rail', 0, -1, 1, world, bag).reason, /elevator station/i);
+  assert.equal(bag.lift_rail, 4);
+  assert.equal(world.get(0, -1), MAT.AIR);
+  assert.throws(() => validateFactorySnapshot([{ id: 'lift_rail', x: 0, y: -1, dir: 1 }]), /footprint/i);
 });

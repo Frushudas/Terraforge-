@@ -1,11 +1,11 @@
 import { Game, START_SEED, kitDefinition } from './game.js';
-import { LIGHTS, SCANNERS, VEHICLES, cargoCount } from './equipment.js';
+import { DRILL_BITS, LIGHTS, SCANNERS, VEHICLES, cargoCount, drillBitRemaining } from './equipment.js';
 import { BUILD, acceptsMaterial, resourceInfo } from './industry.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS } from './power.js';
 import { Renderer } from './render.js';
-import { RESEARCH_BRANCHES, TECHNOLOGIES, requiredTechnology } from './research.js';
+import { CHAPTER_RESEARCH_POINTS, RESEARCH_BRANCHES, TECHNOLOGIES, requiredTechnology } from './research.js';
 import { SaveStore } from './save.js';
-import { PICKS, quoteSale, unitPrice } from './town.js';
+import { PICKS, quoteSale, sellersFor, unitPrice } from './town.js';
 import { UI } from './ui.js';
 import { TILE } from './world.js';
 
@@ -16,6 +16,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const MOVEMENT_KEYS = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight',
   'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight']);
 const CHANGE_CONTROL = [ ['auto', 'Automatic'], ['pc', 'Keyboard & mouse'], ['mobile', 'Touch'] ];
+const creditNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const ui = new UI();
 const renderer = new Renderer(ui.canvas);
 const store = new SaveStore();
@@ -86,6 +87,8 @@ function renderHUD() {
   const rig = game.nearbyRig;
   const machine = shop ? null : game.nearbyMachine;
   const slots = equippedSlots();
+  const mountedCell = game.rig && game.infrastructure.cell(game.rig.cell);
+  const mountedBit = game.rig && DRILL_BITS[game.rig.bit];
   ui.render({
     depth: game.depth,
     credits: game.credits,
@@ -106,8 +109,10 @@ function renderHUD() {
     cableMode: game.cableMode,
     scanner: SCANNERS[game.gear.scanner]?.name,
     scanCooldown: game.scanCooldown,
-    drillEnergy: !game.rig && game.pick.energy ? game.handheldCharge : undefined,
-    nearbyShop: game.transit ? { name: 'Lift in transit', actionLabel: 'Stop' }
+    drillEnergy: game.rig ? (mountedCell ? mountedCell.charge / BATTERIES[mountedCell.type].capacity * 100 : 0)
+      : game.pick.energy ? game.handheldCharge : undefined,
+    drillWear: mountedBit ? 100 * drillBitRemaining(game.rig) / mountedBit.durability : undefined,
+    nearbyShop: game.ridingLift ? { name: game.transit.paused ? 'Elevator stopped' : 'Elevator in transit', actionLabel: game.transit.paused ? 'Resume' : 'Stop' }
       : shop ? { name: shop.name, actionLabel: shop.type === 'exchange' ? 'Trade' : shop.research ? 'Research' : 'Shop' }
         : machine && (!rig || LIFTS[machine.id] || CHARGERS[machine.id]) ? { name: BUILD[machine.id].name, actionLabel: 'Use' }
           : rig ? { name: VEHICLES[rig.id].name, actionLabel: game.rig ? 'Exit' : 'Rig' }
@@ -123,7 +128,7 @@ function renderHUD() {
 
 function equippedSlots() {
   if (!game.buildMode) return game.ownedPicks.map(id => ({ id, label: PICKS[id].name, icon: 'pick' }));
-  const kits = game.kits();
+  const kits = game.kits().filter(kit => kit.id !== 'lift_rail');
   const selected = kitDefinition(game.buildKit);
   if (!kits.includes(selected)) kits.unshift(selected);
   return kits.slice(0, 8).map(kit => ({ id: kit.id, label: kit.name, icon: kit.kind ?? 'cable', count: game.inventory[kit.id] ?? 0 }));
@@ -184,7 +189,7 @@ function worksiteRow(kit) {
     if (kit.minCable) stats.push(`Cable tier ${kit.minCable}`);
     if (kit.kind === 'miner') stats.push(`${kit.rate}s per extraction · ${kit.maxDepth} m depth. Place over rock and connect output.`);
     if (charger) stats.push(`${charger.rate} energy/s. Connect a generator and load a ${charger.compatibility} battery.`);
-    if (lift) stats.push(`${lift.speed} px/s · ${lift.capacity ? `rigs up to ${lift.capacity}px wide` : 'personnel only'}. Install matching stations in a clear shaft.`);
+    if (lift) stats.push(`${lift.speed} px/s · ${lift.capacity ? `rigs up to ${lift.capacity}px wide` : 'personnel only'}. Wire matching stations and extend rails in a clear shaft.`);
     if (kit.kind === 'generator') stats.push(`${kit.supply} power. Load coal and wire your machines.`);
     if (kit.kind === 'battery') stats.push('Wire to a generator to store surplus power.');
     if (['crusher', 'furnace', 'refinery', 'crate'].includes(kit.kind)) stats.push('Load using Interact or connect a conveyor.');
@@ -204,9 +209,45 @@ function cellRow(model, cell) {
     description: `${model.description} ${model.kind === 'small' ? 'Handheld' : 'Vehicle'} tier ${model.tier} · ${charge}.` };
 }
 
+function bitRow(bit) {
+  return { name: bit.name, icon: 'drill', preview: 'drill',
+    description: `${bit.description} Hardness ${bit.hardness} · ${bit.durability} wear units.` };
+}
+
+function bitStatus(equipment) {
+  const bit = DRILL_BITS[equipment.bit];
+  return bit ? `${bit.name} · ${Math.ceil(drillBitRemaining(equipment))} / ${bit.durability} durability`
+    : 'No drill bit installed.';
+}
+
+function bitEntries(action) {
+  return Object.values(DRILL_BITS).filter(bit => game.inventory[bit.id] > 0).map(bit => ({
+    ...bitRow(bit), meta: `×${game.inventory[bit.id]}`,
+    actions: action ? [button('Fit bit', action, { value: bit.id })] : [],
+  }));
+}
+
+function batteryOffers(shop) {
+  return (shop.batteries ?? []).map(id => {
+    const battery = BATTERIES[id];
+    return { ...cellRow(battery), meta: `${battery.cost} Credits`,
+      actions: [button('Buy battery', 'buy-battery', { value: id, disabled: game.credits < battery.cost })] };
+  });
+}
+
 function shopSpec(shop) {
   if (!shop) return { title: 'Shop', body: 'Walk up to the shop door to trade.', actions: [done('Back to world')] };
   const dialog = { title: shop.name, subtitle: `${shop.district} · ${game.credits} Credits`, actions: [done('Back to world')] };
+  if (shop.parts) {
+    const items = shop.parts.map(id => {
+      const bit = DRILL_BITS[id];
+      const price = offerPrice('part', bit);
+      return { ...bitRow(bit), meta: price.label,
+        actions: [button(price.locked ? 'Research required' : 'Buy bit', 'buy-part',
+          { value: id, disabled: price.locked || game.credits < bit.cost })] };
+    });
+    return { ...dialog, body: shopFeedback, items: [...items, ...batteryOffers(shop)] };
+  }
   if (shop.lamps) {
     const offerings = [...shop.lamps.map(id => ['light', LIGHTS[id]]), ...shop.scanners.map(id => ['scanner', SCANNERS[id]])];
     return { ...dialog, body: shopFeedback || undefined, items: offerings.map(([kind, item]) => {
@@ -235,11 +276,7 @@ function shopSpec(shop) {
     };
   }
   if (shop.kits) {
-    const batteries = (shop.batteries ?? []).map(id => {
-      const battery = BATTERIES[id];
-      return { ...cellRow(battery), meta: `${battery.cost} Credits`,
-        actions: [button('Buy battery', 'buy-battery', { value: id, disabled: game.credits < battery.cost })] };
-    });
+    const batteries = batteryOffers(shop);
     return {
       ...dialog,
       body: shopFeedback || undefined,
@@ -298,14 +335,29 @@ function machineSpec(machine) {
       items, actions: [done('Back to world')] };
   }
   if (lift) {
-    const items = game.infrastructure.liftStations(game, machine).map(station => {
-      const route = game.infrastructure.liftPath(game, machine, station);
-      return { name: `Station · ${game.world.depthAt(station.x, station.y)} m`, icon: 'lift', description: route.ok ? undefined : route.reason,
-        actions: [button('Travel', 'lift-travel', { value: station.y, disabled: !route.ok, primary: true })] };
-    });
+    const power = game.infrastructure;
+    const shaft = power.shaft(game, machine);
+    const atStation = Math.abs((machine.y + lift.h) * TILE - shaft.floor) < .02;
+    const trip = power.transit?.x === shaft.x ? power.transit : null;
+    const items = game.factory.objects.filter(station => station !== machine && station.id === machine.id && station.x === machine.x)
+      .sort((a, b) => a.y - b.y).map(station => {
+        const within = station.y >= shaft.topY && station.y <= shaft.bottomY;
+        const route = within ? power.liftPath(game, machine, station) : null;
+        const rails = Math.max(shaft.topY - station.y, station.y - shaft.bottomY, 0);
+        const description = within ? route.reason : `Extend ${rails} tiles · ${game.inventory.lift_rail ?? 0} rails in pack`;
+        return { name: `Station · ${game.world.depthAt(station.x, station.y)} m`, icon: 'lift', description,
+          actions: within ? [button('Travel', 'lift-travel', { value: station.y, disabled: !atStation || !route.ok || Boolean(trip), primary: true })]
+            : [button('Extend rails', 'lift-extend', { value: station.y, disabled: (game.inventory.lift_rail ?? 0) < rails || Boolean(trip) })] };
+      });
+    const actions = [];
+    if (trip) actions.push(button(trip.paused ? 'Resume' : 'Stop', trip.paused ? 'lift-resume' : 'lift-stop'));
+    else if (!atStation) actions.push(button('Call elevator', 'lift-call', { primary: true }));
+    actions.push(done('Back to world'));
     return { title: build.name, subtitle: machine.status,
-      body: [worksiteRow(build).description, shopFeedback, !items.length ? 'Install another station above or below this one.' : ''],
-      items, actions: [done('Back to world')] };
+      body: [worksiteRow(build).description, shopFeedback,
+        atStation ? 'Platform here' : trip ? (trip.paused ? 'Platform stopped' : 'Platform in transit') : 'Platform at another stop',
+        !items.length ? 'Install another station directly above or below this one.' : ''],
+      items, actions };
   }
   const count = build.kind === 'crate' ? machine.buffer.length : machine.output.length;
   const list = packets => {
@@ -314,6 +366,7 @@ function machineSpec(machine) {
     return Object.entries(stack).map(([key, amount]) => `${amount} × ${resourceInfo(key)?.name ?? key}`).join(', ') || 'Empty';
   };
   const info = [worksiteRow(build).description];
+  if (build.kind === 'miner') info.push(bitStatus(machine));
   if (machine.buffer.length) info.push(`${build.kind === 'crate' ? 'Storage' : 'Input'} · ${list(machine.buffer)}`);
   if (machine.output.length) info.push(`Output · ${list(machine.output)}`);
   if (build.kind === 'generator') info.push(`Fuel reserve · ${Math.ceil(machine.fuel)} seconds at full load`);
@@ -324,6 +377,7 @@ function machineSpec(machine) {
     if (item.count > 1) actions.push(button('Load stack', 'load-stack', { value: item.key }));
     return { ...item, meta: `×${item.count}`, actions };
   });
+  if (build.kind === 'miner') items.unshift(...bitEntries('fit-machine-bit'));
   const actions = count ? [button(`Collect (${count})`, 'collect')] : [];
   actions.push(done('Back to world'));
   return { title: build.name, subtitle: machine.status, body: info, items, actions };
@@ -336,19 +390,27 @@ function researchSpec() {
     title: 'Research', subtitle: `${game.research.points} Research Points`,
     body: [researchFeedback, atCenter ? 'Unlock a licence here, then buy the equipment with Credits.'
       : 'Visit the Research Center east of Rustwater to unlock equipment.'],
-    items: [{ name: 'Categories', actions: branches.map(([value, name]) =>
-      button(name, 'research-filter', { value, primary: value === researchFilter })) },
-    ...Object.values(TECHNOLOGIES).filter(tech => !tech.legacy && tech.branch === researchFilter).map(tech => {
+    categories: branches.map(([value, label]) => ({ label, value, action: 'research-filter', active: value === researchFilter })),
+    items: Object.values(TECHNOLOGIES).filter(tech => !tech.legacy && tech.branch === researchFilter).map(tech => {
       const completed = game.research.unlocked.includes(tech.id);
       const missing = tech.requires.filter(id => !game.research.unlocked.includes(id));
       const needs = missing.map(id => TECHNOLOGIES[id].name).join(', ');
+      const samples = Object.entries(tech.samples);
+      const lacksSamples = samples.some(([key, amount]) => (game.inventory[key] ?? 0) < amount);
+      const sampleLabel = samples.map(([key, amount]) => `${amount} ${resourceInfo(key).name}`).join(', ');
+      const { kind, id } = tech.unlocks[0];
+      const goods = { pick: PICKS, vehicle: VEHICLES, build: BUILD, light: LIGHTS, scanner: SCANNERS, part: DRILL_BITS };
+      const item = (kind === 'build' ? kitDefinition(id) : goods[kind]?.[id]);
+      const store = sellersFor(kind, id).map(shop => shop.name).join(', ');
+      const purchase = item && store ? `${item.name} · ${creditNumber.format(item.cost)} Credits · ${store}` : '';
       return {
-        name: tech.name, description: [RESEARCH_BRANCHES[tech.branch], tech.description, needs ? `Requires ${needs}.` : ''].filter(Boolean).join(' · '),
-        meta: completed ? 'Unlocked' : `${tech.cost} RP`, icon: 'research',
+        name: tech.name, description: [tech.description, needs ? `Requires ${needs}.` : '',
+          sampleLabel ? `Samples ${sampleLabel}` : '', purchase].filter(Boolean).join(' · '),
+        meta: completed ? (store ? 'Unlocked · Available to buy' : 'Unlocked · Active') : `${tech.cost} RP`, icon: 'research',
         actions: completed ? [] : [button('Unlock', 'unlock-tech', { value: tech.id,
-          disabled: !atCenter || Boolean(missing.length) || game.research.points < tech.cost, primary: true })],
+          disabled: !atCenter || Boolean(missing.length) || lacksSamples || game.research.points < tech.cost, primary: true })],
       };
-    })],
+    }),
     actions: [button('Redeem Code', 'redeem'), button('Upgrade Catalogue', 'catalogue'), done('Back to world')],
   };
 }
@@ -361,6 +423,7 @@ function catalogueSpec() {
     Industry: Object.values(BUILD).filter(machine).map(item => ['build', item]),
     Construction: Object.values(BUILD).filter(kit => !machine(kit)).map(item => ['build', item]),
     Power: [...Object.values(CABLES).map(item => ['build', item]), ...Object.values(BATTERIES).map(item => ['battery', item])],
+    Parts: Object.values(DRILL_BITS).map(item => ['part', item]),
     Survey: [...Object.values(LIGHTS).map(item => ['light', item]), ...Object.values(SCANNERS).map(item => ['scanner', item])],
   };
   const owned = {
@@ -370,6 +433,7 @@ function catalogueSpec() {
     light: id => game.gear.lights.includes(id),
     scanner: id => game.gear.scanners.includes(id),
     battery: id => game.infrastructure.cells.some(cell => cell.type === id),
+    part: id => Boolean(game.inventory[id]),
   };
   return {
     title: 'Upgrade Catalogue', subtitle: catalogueFilter,
@@ -380,10 +444,9 @@ function catalogueSpec() {
       const specs = kind === 'vehicle' ? `Tier ${item.hardness} · ${item.cargo} cargo · battery tier ${item.batteryTier} · ${item.cost} Credits`
         : `${item.cost} Credits`;
       const row = kind === 'pick' ? pickRow(item) : kind === 'light' || kind === 'scanner' ? gearRow(kind, item)
-        : kind === 'battery' ? cellRow(item) : kind === 'build' ? worksiteRow(item)
+        : kind === 'battery' ? cellRow(item) : kind === 'part' ? bitRow(item) : kind === 'build' ? worksiteRow(item)
           : { name: item.name, description: item.description, icon: 'rig', preview: { icon: 'rig', color: item.color } };
-      const stock = { pick: 'picks', vehicle: 'rigs', build: 'kits', light: 'lamps', scanner: 'scanners', battery: 'batteries' }[kind];
-      const sellers = game.towns.filter(shop => shop[stock]?.includes(item.id)).map(shop => shop.name).join(', ');
+      const sellers = sellersFor(kind, item.id).map(shop => shop.name).join(', ');
       return { ...row, meta: status, description: [row.description, specs,
         tech ? `${tech.name} research · ${tech.cost} RP` : '', sellers].filter(Boolean).join(' · ') };
     }),
@@ -409,13 +472,14 @@ function batteryEntries(rig = null) {
 const constructionCategories = {
   Blocks: ['block', 'wall', 'beam', 'door'],
   Platforms: ['platform', 'floor'],
-  Transportation: ['belt', 'lift', 'cargo_lift', 'ladder', 'ramp', 'sorter'],
+  Transportation: ['belt', 'lift', 'lift_rail', 'cargo_lift', 'ladder', 'ramp', 'sorter'],
   Utilities: ['lamp', 'generator', 'charger', 'battery', 'reinforcement', 'cable'],
   Machinery: [],
 };
 
-function constructionItems() {
-  return [...Object.values(BUILD), ...Object.values(CABLES)].filter(kit => {
+function constructionItems(ownedOnly = false) {
+  return (ownedOnly ? game.kits() : [...Object.values(BUILD), ...Object.values(CABLES)]).filter(kit => {
+    if (ownedOnly) return true;
     const category = Object.keys(constructionCategories).find(name => constructionCategories[name].includes(kit.kind ?? 'cable'));
     return (category ?? 'Machinery') === constructionFilter;
   }).map(kit => {
@@ -424,7 +488,9 @@ function constructionItems() {
     const amount = game.inventory[kit.id] ?? 0;
     return { ...row, meta: amount ? `×${amount} in pack` : game.lockedTechnology('build', kit.id) ? 'Research locked' : 'Not in pack',
       description: `${row.description} · ${kit.cost} Credits${licence ? ` · ${licence.name} · ${licence.cost} RP` : ''}`,
-      actions: [button('Select', 'select-kit', { value: kit.id, disabled: Boolean(game.rig) })] };
+      actions: kit.id === 'lift_rail' ? [] : [button('Select', 'select-kit', {
+        value: kit.id, disabled: Boolean(game.rig) || (!amount && !kit.background),
+      })] };
   });
 }
 
@@ -447,7 +513,7 @@ function panelSpec(kind) {
   };
   if (kind === 'redeem') return {
     title: 'Redeem Code', subtitle: `${game.research.points} Research Points`,
-    body: [researchFeedback, 'Enter a reward code from a completed reading session. Any book qualifies.'],
+    body: [researchFeedback, `One completed chapter from any book earns ${CHAPTER_RESEARCH_POINTS} RP.`],
     fields: [{ name: 'code', label: 'Reading reward code', type: 'text', placeholder: 'TF1-…', maxLength: 64,
       required: true, value: redeemInput }],
     actions: [button('Redeem', 'redeem-submit', { submit: true, primary: true }),
@@ -465,7 +531,7 @@ function panelSpec(kind) {
   }
   if (kind === 'recovery') {
     const items = Object.entries(game.recovery).map(([id, quantity]) => {
-      const item = kitDefinition(id) ?? resourceInfo(id);
+      const item = kitDefinition(id) ?? resourceInfo(id) ?? DRILL_BITS[id];
       return { name: item.name, meta: `×${quantity}`, icon: item.kind ?? 'ore', color: item.color };
     });
     return { title: 'Recovery', subtitle: 'Earthquake salvage',
@@ -479,9 +545,9 @@ function panelSpec(kind) {
     if (cargoCount(rig)) actions.unshift(button('Unload cargo', 'unload-rig'));
     const cell = game.infrastructure.cell(rig.cell);
     return { title: model.name, subtitle: `${cargoCount(rig)} / ${model.cargo} cargo`,
-      body: [cell ? `Battery · ${Math.floor(cell.charge)} / ${BATTERIES[cell.type].capacity} energy` : 'Fit a compatible battery.',
+      body: [cell ? `Battery · ${Math.floor(cell.charge)} / ${BATTERIES[cell.type].capacity} energy` : 'Fit a compatible battery.', bitStatus(rig),
         'Hold Mine while steering. Hold Down and Mine to descend.', shopFeedback],
-      items: batteryEntries(rig), actions };
+      items: [...bitEntries('fit-rig-bit'), ...batteryEntries(rig)], actions };
   }
   if (kind === 'inventory') {
     const resources = game.resources().sort((a, b) => b.count - a.count);
@@ -498,8 +564,8 @@ function panelSpec(kind) {
       });
     return {
       title: 'Inventory', subtitle: `${game.sampleCount} samples · ${game.credits} Credits`,
-      body: shopFeedback || undefined,
-      items: [...picks, ...gear, ...batteryEntries(game.rig), ...constructionItems(),
+      body: [shopFeedback, game.rig ? bitStatus(game.rig) : ''],
+      items: [...picks, ...gear, ...batteryEntries(game.rig), ...bitEntries(game.rig ? 'fit-rig-bit' : undefined), ...constructionItems(true),
         ...resources.map(material => ({ ...material, meta: `×${material.count}` }))],
       actions: [...(game.rig ? [button('Exit rig', 'exit-rig')] : [button('Construction', 'construction')]),
         ...(game.rig && cargoCount(game.rig) ? [button('Unload cargo', 'unload-rig')] : []), done('Back to world')],
@@ -606,9 +672,10 @@ function useMachine(machine) {
 
 function interact() {
   if (panel) return false;
-  if (game.transit) {
-    game.infrastructure.transit = null;
-    game.announce('Lift stopped.');
+  if (game.ridingLift) {
+    const power = game.infrastructure;
+    const result = game.transit.paused ? power.resumeLift(game) : power.stopLift(game);
+    game.announce(result.ok ? (game.transit?.paused ? 'Lift stopped.' : 'Lift resumed.') : result.reason);
     renderHUD();
     void saveField(true);
     return true;
@@ -643,6 +710,28 @@ function interact() {
 function machineAction(command, value) {
   const machine = interactingMachine;
   if (panel !== 'machine' || !machine || game.factory.at(machine.x, machine.y) !== machine) return;
+  if (command === 'fit-machine-bit') {
+    const result = game.factory.replaceBit(machine.x, machine.y, value, game.inventory);
+    shopFeedback = result.ok ? 'Drill bit fitted.' : result.reason;
+    if (result.ok) void saveField(true);
+    ui.dialog(panelSpec(panel));
+    renderHUD();
+    return;
+  }
+  if (['lift-call', 'lift-extend', 'lift-stop', 'lift-resume'].includes(command)) {
+    const power = game.infrastructure;
+    const result = command === 'lift-call' ? power.callLift(game, machine)
+      : command === 'lift-extend' ? power.extendLift(game, machine, Number(value))
+        : command === 'lift-stop' ? power.stopLift(game) : power.resumeLift(game);
+    shopFeedback = result.ok ? (command === 'lift-extend' ? 'Rails extended.' : 'Elevator control set.') : result.reason;
+    if (result.ok) {
+      if (command !== 'lift-extend') closePanel();
+      void saveField(true);
+    }
+    if (panel === 'machine') ui.dialog(panelSpec(panel));
+    renderHUD();
+    return;
+  }
   if (['charge-battery', 'unplug-battery', 'lift-travel'].includes(command)) {
     const power = game.infrastructure;
     const result = command === 'charge-battery' ? power.chargeRequest(game, machine, Number(value))
@@ -859,7 +948,15 @@ async function action({ detail: { action: command, value, fields } }) {
       if (result.ok) void saveField(true);
     }
   }
-  if (['collect', 'load-one', 'load-stack', 'charge-battery', 'unplug-battery', 'lift-travel'].includes(command)) machineAction(command, value);
+  if (command === 'fit-rig-bit' && (panel === 'rig' || panel === 'inventory')) {
+    const result = game.fitRigBit(game.rig ?? interactingRig, value);
+    shopFeedback = result.ok ? 'Drill bit fitted.' : result.reason;
+    ui.dialog(panelSpec(panel));
+    renderHUD();
+    if (result.ok) void saveField(true);
+  }
+  if (['collect', 'load-one', 'load-stack', 'charge-battery', 'unplug-battery', 'lift-travel',
+    'lift-call', 'lift-extend', 'lift-stop', 'lift-resume', 'fit-machine-bit'].includes(command)) machineAction(command, value);
   if (command === 'hotbar' && !panel) {
     pickSlot(Number(value));
     ui.canvas.focus({ preventScroll: true });
@@ -879,6 +976,10 @@ async function action({ detail: { action: command, value, fields } }) {
   if (command === 'buy-battery' && panel === 'shop') {
     const result = game.buyBattery(value);
     settleTrade(result, result.ok ? `${result.model.name} in your pack.` : '');
+  }
+  if (command === 'buy-part' && panel === 'shop') {
+    const result = game.buyPart(value);
+    settleTrade(result, result.ok ? `${result.item.name} in your pack.` : '');
   }
   if (command === 'buy-survey' && panel === 'shop') {
     const [kind, id] = value.split('/');
