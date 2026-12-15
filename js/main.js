@@ -30,11 +30,17 @@ document.body.append(importer);
 
 let game;
 let panel = null;
+let titleOpen = true;
+let titleWorlds = [];
+let titleSelected = null;
+let titleError = '';
+let worldBusy = false;
 let active = !document.hidden;
 let loadFailure = '';
 let saveState = 'Local save';
 let lastSnapshot = '';
 let lastFrame = 0;
+let lastTitleDraw = 0;
 let lastHUD = 0;
 let lastSave = 0;
 let lastCalendarCheck = 0;
@@ -57,6 +63,7 @@ let lastActivity = performance.now();
 let idlePaused = false;
 let releaseWaiting = false;
 const UPDATE_NOTICE = 'Update ready. Save, close Terraforge, then reopen it.';
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 function clearInput() {
   if (targetPointer.brush?.changed) void saveField(true);
@@ -136,7 +143,7 @@ function equippedSlots() {
 }
 
 async function saveField(quiet = false, force = false) {
-  if (!game || loadFailure || changingWorld) return false;
+  if (!game || titleOpen || loadFailure || changingWorld) return false;
   const snapshot = game.snapshot();
   const fingerprint = JSON.stringify(snapshot);
   if (!force && fingerprint === lastSnapshot) return true;
@@ -373,6 +380,11 @@ function machineSpec(machine) {
     return Object.entries(stack).map(([key, amount]) => `${amount} × ${resourceInfo(key)?.name ?? DRILL_BITS[key]?.name ?? key}`).join(', ') || 'Empty';
   };
   const info = [worksiteRow(build).description];
+  if (machine.id === 'storage_silo') {
+    info.push(game.research.unlocked.includes('silo_dispatch')
+      ? `Dispatch ${machine.dispatch ? 'on' : 'off'} · Output through the facing lower port`
+      : 'Silo Dispatch research adds an automatic outlet.');
+  }
   if (build.kind === 'miner') info.push(bitStatus(machine));
   if (build.selective) info.push(machine.ore ? `Filter · ${resourceInfo(machine.ore).name}` : 'Set an ore filter to start.');
   if (build.kind === 'foundry') {
@@ -392,6 +404,9 @@ function machineSpec(machine) {
   });
   if (build.kind === 'miner') items.unshift(...bitEntries('fit-machine-bit'));
   const actions = count ? [button(`Collect (${count})`, 'collect')] : [];
+  if (machine.id === 'storage_silo' && game.research.unlocked.includes('silo_dispatch')) {
+    actions.push(button(machine.dispatch ? 'Turn dispatch off' : 'Turn dispatch on', 'silo-dispatch'));
+  }
   const fields = [];
   if (build.selective) {
     const ores = Object.values(ORE_PROFILES).map(ore => MATERIALS[ore.id]).filter(ore => ore.hardness <= build.hardness);
@@ -635,17 +650,10 @@ function panelSpec(kind) {
       actions: [button('Cancel', 'pause-menu'), button('Return to surface', 'rescue-confirm', { primary: true })],
     };
   }
-  if (kind === 'new-world') {
-    return {
-      title: 'New World', subtitle: 'Replace active world',
-      body: 'The current world is kept as a local backup. Export a save if you want to keep a separate copy.',
-      actions: [button('Cancel', loadFailure ? 'load-recovery' : 'pause-menu'), button('Start New World', 'new-confirm', { primary: true })],
-    };
-  }
   if (kind === 'load-recovery') {
     return {
       title: 'Recover a save', subtitle: 'Loading interrupted', body: loadFailure,
-      actions: [button('Restore Backup', 'backup'), button('Import Save', 'import'), button('New World', 'new-world')],
+      actions: [button('Restore Backup', 'backup'), button('Import Save', 'import'), button('World Menu', 'world-menu')],
     };
   }
   return {
@@ -662,12 +670,12 @@ function panelSpec(kind) {
       ] },
     ],
     actions: [button('Factory Monitor', 'monitor'), button('Geology', 'geology'), button('Recovery', 'recovery'),
-      button('New World', 'new-world'), button('Settings', 'settings'), done()],
+      button('World Menu', 'world-menu'), button('Settings', 'settings'), done()],
   };
 }
 
 function openPanel(kind) {
-  panel = loadFailure && !['load-recovery', 'new-world'].includes(kind) ? 'load-recovery' : kind;
+  panel = loadFailure && kind !== 'load-recovery' ? 'load-recovery' : kind;
   clearInput();
   game.player.mining = false;
   accumulator = 0;
@@ -753,6 +761,13 @@ function interact() {
 function machineAction(command, value) {
   const machine = interactingMachine;
   if (panel !== 'machine' || !machine || game.factory.at(machine.x, machine.y) !== machine) return;
+  if (command === 'silo-dispatch' && game.research.unlocked.includes('silo_dispatch')) {
+    const result = game.factory.setSiloDispatch(machine.x, machine.y, !machine.dispatch);
+    if (result.ok) void saveField(true);
+    else shopFeedback = result.reason;
+    ui.dialog(panelSpec(panel));
+    return;
+  }
   if (command === 'fit-machine-bit') {
     const result = game.factory.replaceBit(machine.x, machine.y, value, game.inventory);
     shopFeedback = result.ok ? 'Drill bit fitted.' : result.reason;
@@ -910,13 +925,114 @@ async function replaceWorld(operation) {
   if (!panel) void saveField(true);
 }
 
+function drawWorldMenu() {
+  ui.titleScreen({
+    worlds: titleWorlds.map(world => ({ ...world, lastPlayed: world.updatedAt })),
+    selected: titleSelected, error: titleError, loading: worldBusy,
+  });
+}
+
+async function showWorldMenu() {
+  if (worldBusy || changingWorld) return;
+  worldBusy = true;
+  try {
+    if (!titleOpen && !loadFailure) {
+      game.markFactoryDeparture();
+      if (!await saveField(true)) {
+        game.factoryAwayAt = null;
+        game.announce('World could not be saved.');
+        return;
+      }
+    }
+    titleOpen = true;
+    loadFailure = '';
+    panel = null;
+    titleError = '';
+    ui.close();
+    useGame(new Game({ settings: { sound: false } }, START_SEED));
+    drawWorldMenu();
+    titleWorlds = await store.listWorlds();
+    if (!titleWorlds.some(world => world.id === titleSelected)) titleSelected = titleWorlds[0]?.id ?? null;
+  } catch (error) {
+    titleError = error.message || 'The world list could not be opened.';
+  } finally {
+    worldBusy = false;
+    if (titleOpen) drawWorldMenu();
+  }
+}
+
+async function enterWorld(snapshot) {
+  if (!snapshot) throw new Error('This world has no saved progress.');
+  const next = new Game(snapshot, START_SEED);
+  const away = next.resumeFactory();
+  lastSnapshot = JSON.stringify(snapshot);
+  saveState = 'Saved on this device';
+  loadFailure = '';
+  titleOpen = false;
+  active = !document.hidden;
+  ui.hideTitleScreen();
+  useGame(next);
+  closePanel();
+  const committed = await saveField(true);
+  if (committed && away >= 1) ui.notice('Offline factory progress saved.');
+}
+
+async function titleAction(command, value, fields = {}, file) {
+  if (!titleOpen || worldBusy) return;
+  if (command === 'world-select') {
+    titleSelected = value;
+    return;
+  }
+  if (command === 'world-import' && !file) {
+    importer.click();
+    return;
+  }
+  if (!['world-create', 'world-play', 'world-rename', 'world-import'].includes(command)) return;
+  worldBusy = true;
+  titleError = '';
+  drawWorldMenu();
+  try {
+    if (command === 'world-create') {
+      const seed = fields.seed?.trim() || `TF-${globalThis.crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase()}`;
+      const snapshot = new Game({}, seed).snapshot();
+      const world = await store.createWorld(fields.name, snapshot);
+      titleSelected = world.id;
+      await enterWorld(snapshot);
+    } else if (command === 'world-rename') {
+      const world = await store.renameWorld(value, fields.name);
+      titleWorlds = titleWorlds.map(previous => previous.id === world.id ? world : previous);
+    } else if (command === 'world-import') {
+      const name = file.name.replace(/\.json$/i, '').trim();
+      const world = await store.importWorld(name && name !== 'terraforge-save' ? name.slice(0, 60) : 'Imported World', file);
+      titleSelected = world.id;
+      await enterWorld(await store.selectWorld(world.id));
+    } else {
+      titleSelected = value;
+      await enterWorld(await store.selectWorld(value));
+    }
+  } catch (error) {
+    if (command === 'world-play' && store.selectedWorldId === value) {
+      loadFailure = error.message || 'This save could not be opened.';
+      saveState = 'Recovery required';
+      titleOpen = false;
+      ui.hideTitleScreen();
+      openPanel('load-recovery');
+    } else titleError = error.message || 'The requested world change failed.';
+  } finally {
+    worldBusy = false;
+    if (titleOpen) drawWorldMenu();
+  }
+}
+
 async function action({ detail: { action: command, value, fields } }) {
-  if (!game || changingWorld) return;
+  if (titleOpen) return titleAction(command, value, fields);
+  if (!game || changingWorld || worldBusy) return;
+  if (command === 'world-menu') return showWorldMenu();
   lastActivity = performance.now();
   if (command === 'close') closePanel();
   if (command === 'pause') panel === 'pause' ? closePanel() : openPanel('pause');
   if (command === 'pause-menu') openPanel('pause');
-  if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery', 'geology', 'recovery'].includes(command)) openPanel(command);
+  if (['inventory', 'settings', 'rescue', 'load-recovery', 'geology', 'recovery'].includes(command)) openPanel(command);
   if (command === 'monitor') openPanel('monitor');
   if (command === 'monitor-filter' && panel === 'monitor' && ['All', 'Operating', 'Waiting'].includes(value)) {
     monitorFilter = value;
@@ -1023,7 +1139,7 @@ async function action({ detail: { action: command, value, fields } }) {
     if (result.ok) void saveField(true);
   }
   if (['collect', 'load-one', 'load-stack', 'charge-battery', 'unplug-battery', 'lift-travel',
-    'lift-call', 'lift-extend', 'lift-stop', 'lift-resume', 'fit-machine-bit'].includes(command)) machineAction(command, value);
+    'lift-call', 'lift-extend', 'lift-stop', 'lift-resume', 'fit-machine-bit', 'silo-dispatch'].includes(command)) machineAction(command, value);
   if (command === 'hotbar' && !panel) {
     pickSlot(Number(value));
     ui.canvas.focus({ preventScroll: true });
@@ -1112,12 +1228,6 @@ async function action({ detail: { action: command, value, fields } }) {
   if (command === 'restore') void replaceWorld(() => store.restoreBackup(value, {
     current: loadFailure ? undefined : game.snapshot(),
   }));
-  if (command === 'new-confirm') {
-    const seed = `TF-${globalThis.crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase()}`;
-    void replaceWorld(() => store.import(new Game({}, seed).snapshot(), {
-      current: loadFailure ? undefined : game.snapshot(),
-    }));
-  }
 }
 
 document.addEventListener('terra-action', action);
@@ -1125,13 +1235,17 @@ importer.addEventListener('change', () => {
   const [file] = importer.files;
   importer.value = '';
   if (!file) return;
+  if (titleOpen) {
+    void titleAction('world-import', undefined, {}, file);
+    return;
+  }
   void replaceWorld(() => store.import(file, { current: loadFailure ? undefined : game.snapshot() }));
 });
 
 function held(...codes) { return codes.some(code => keys.has(code)); }
 
 function keyDown(event) {
-  if (!game || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!game || titleOpen || worldBusy || event.ctrlKey || event.metaKey || event.altKey) return;
   lastActivity = performance.now();
   const code = event.code;
   if (code === 'Escape') {
@@ -1212,7 +1326,7 @@ function paintTo(brush) {
 }
 
 function pointerDown(event) {
-  if (!game || panel) return;
+  if (!game || titleOpen || worldBusy || panel) return;
   if (game.cableMode && (event.button === 0 || event.button === 2)) {
     if (targetPointer.cable !== null) return;
     event.preventDefault();
@@ -1267,7 +1381,7 @@ function pointerDown(event) {
 }
 
 function pointerMove(event) {
-  if (!game || panel) return;
+  if (!game || titleOpen || panel) return;
   if (targetPointer.cable === event.pointerId) {
     pointAt(event);
     syncTarget();
@@ -1373,7 +1487,7 @@ if ('ResizeObserver' in window) new ResizeObserver(resize).observe(ui.canvas);
 
 function loseFocus(event) {
   active = false;
-  if (game && (document.hidden || event?.type === 'pagehide')) game.markFactoryDeparture();
+  if (!titleOpen && game && (document.hidden || event?.type === 'pagehide')) game.markFactoryDeparture();
   clearInput();
   accumulator = 0;
   if (game) game.player.mining = false;
@@ -1400,6 +1514,18 @@ document.addEventListener('visibilitychange', () => {
 function frame(now) {
   const delta = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0;
   lastFrame = now;
+  if (titleOpen) {
+    if (game && !document.hidden && (dirtyFrame || !reduceMotion.matches && now - lastTitleDraw >= 50)) {
+      game.camera.x = 100 - renderer.width * .35 + (reduceMotion.matches ? 0 : 53 * Math.sin(now / 17000));
+      game.camera.y = -renderer.height * .57;
+      game.time = now / 1000;
+      renderer.draw(game);
+      dirtyFrame = false;
+      lastTitleDraw = now;
+    }
+    requestAnimationFrame(frame);
+    return;
+  }
   if (!loadFailure && now - lastCalendarCheck >= 2000) {
     lastCalendarCheck = now;
     if (game.checkCalendar()) {
@@ -1443,29 +1569,8 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-async function boot() {
-  try {
-    const saved = await store.load();
-    const next = new Game(saved, START_SEED);
-    const away = next.resumeFactory();
-    useGame(next);
-    if (saved) {
-      lastSnapshot = JSON.stringify(saved);
-      saveState = 'Saved on this device';
-    }
-    const committed = await saveField(true);
-    if (committed && away >= 1) ui.notice('Offline factory progress saved.');
-  } catch (error) {
-    loadFailure = error.message || 'The local save could not be read. Import a valid save to continue.';
-    saveState = 'Recovery required';
-    useGame(new Game());
-    openPanel('load-recovery');
-  }
-  renderHUD();
-  requestAnimationFrame(frame);
-}
-
-void boot();
+void showWorldMenu();
+requestAnimationFrame(frame);
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
@@ -1474,7 +1579,7 @@ if ('serviceWorker' in navigator) {
         if (!navigator.serviceWorker.controller || releaseWaiting) return;
         releaseWaiting = true;
         if (panel === 'pause') ui.dialog(panelSpec(panel));
-        else ui.notice(UPDATE_NOTICE);
+        else if (!titleOpen) ui.notice(UPDATE_NOTICE);
       };
       if (registration.waiting) announceUpdate();
       const watch = worker => worker?.addEventListener('statechange', () => {

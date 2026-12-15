@@ -1287,3 +1287,11 @@ Do not automatically proceed to Stage 2 until the user has tested and approved t
 ## Current-stage clarification
 
 > Uh, yeah, this is stage two. Like the one stage just now, you can really start coding
+
+## Industrial Expansion and named worlds
+
+The title screen lists independently saved worlds. Players can name, select, rename, and import worlds. Existing saves and backups remain available in a legacy slot. Research history, inventories, and Credits belong to each world.
+
+One completed chapter earns 100 RP. Early equipment licences generally cost about 50 RP, and advanced tiers cost progressively more. Automation and surveying have independent research paths. Equipment licences identify a physical seller and require a separate Credits purchase.
+
+Players can build and replace structures by dragging, take powered elevators in vehicles, gather scattered deposits, replace worn drill bits, and operate specialized vehicles and automated machinery. Factories support processing, alloy production, maintenance, storage dispatch, and monitoring. Offline factory production is an opt-in setting with a ten-minute cap and requires the world's existing supplies and power.

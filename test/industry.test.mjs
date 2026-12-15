@@ -742,6 +742,41 @@ test('a washer, smelter, and silo form a powered chain that preserves quantity',
   assert.equal(bag.cobalt, 0);
 });
 
+test('researched silo dispatch meters compatible stock and keeps items when a port fills', () => {
+  const world = new World('silo-dispatch');
+  const factory = new Factory([
+    { id: 'storage_silo', x: -8, y: -2, dir: 1, buffer: ['dirt', 'crushed_copper', 'crushed_copper'] },
+    { id: 'storage_silo', x: -5, y: -2, dir: -1, buffer: ['crushed_tin'] },
+    { id: 'furnace', x: -6, y: -1, dir: 1, buffer: ['crushed_clay', 'crushed_clay', 'crushed_clay', 'crushed_clay'] },
+  ]);
+  assert.ok(factory.setSiloDispatch(-8, -2, true).ok);
+  assert.ok(factory.setSiloDispatch(-5, -2, true).ok);
+  assert.equal(factory.setSiloDispatch(-6, -1, true).ok, false);
+  advance(factory, world, 1);
+  assert.equal(factory.at(-6, -1).buffer.length, 4);
+
+  const restored = new Factory(factory.snapshot());
+  const left = restored.at(-8, -2);
+  const right = restored.at(-5, -2);
+  const target = restored.at(-6, -1);
+  assert.equal(left.dispatch, true);
+  restored.step(0.1, world, undefined, { siloDispatch: true });
+  assert.equal(target.buffer.at(-1), 'crushed_copper');
+  assert.equal(target.buffer.length, 5);
+  assert.deepEqual(left.buffer, ['dirt', 'crushed_copper']);
+  assert.deepEqual(right.buffer, ['crushed_tin']);
+  assert.equal(right.status, 'Dispatch outlet blocked');
+  target.buffer.shift();
+  restored.step(0.1, world, undefined, { siloDispatch: true });
+  assert.equal(target.buffer.at(-1), 'crushed_tin');
+  assert.deepEqual(left.buffer, ['dirt', 'crushed_copper']);
+  assert.ok(restored.setSiloDispatch(-8, -2, false).ok);
+  target.buffer.shift();
+  advance(restored, world, 1, undefined, { siloDispatch: true });
+  assert.deepEqual(left.buffer, ['dirt', 'crushed_copper']);
+  assert.throws(() => validateFactorySnapshot([{ id: 'storage_silo', x: 0, y: -2, dir: 1, dispatch: 1 }]), /dispatch/i);
+});
+
 test('an alloy foundry waits for a complete recipe, then consumes both ingredients', () => {
   const world = new World('alloy-pair');
   const factory = new Factory();
@@ -790,6 +825,32 @@ test('a powered maintenance station installs a spare from its own buffer exactly
   assert.equal(bag.bit_standard, 0);
   assert.deepEqual(station.output, []);
   assert.deepEqual(new Factory(factory.snapshot()).snapshot(), factory.snapshot());
+});
+
+test('a researched service gantry can reach across two open tiles without passing through a wall', () => {
+  const world = new World('maintenance-gantry');
+  const factory = new Factory([
+    { id: 'generator', x: -13, y: -1, dir: 1, buffer: ['coal'] },
+    { id: 'maintenance_station', x: -11, y: -1, dir: 1, buffer: ['bit_standard'] },
+    { id: 'miner', x: -7, y: -1, dir: 1, bit: 'bit_standard', bitWear: DRILL_BITS.bit_standard.durability },
+  ]);
+  const network = new PowerNetwork();
+  const gen = factory.at(-13, -1);
+  const station = factory.at(-11, -1);
+  const miner = factory.at(-7, -1);
+  assert.ok(network.connect('copper_cable', gen, station, factory, world).ok);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(minerBitStatus(miner).remaining, 0);
+
+  assert.ok(world.set(-9, -1, MAT.BRICK));
+  advance(factory, world, 2, undefined, { network, serviceGantry: true });
+  assert.deepEqual(station.buffer, ['bit_standard']);
+  assert.equal(gen.fuel, 0);
+  assert.ok(world.set(-9, -1, MAT.AIR));
+
+  advance(factory, world, 2, undefined, { network, serviceGantry: true });
+  assert.ok(minerBitStatus(miner).remaining > 0);
+  assert.equal(station.buffer.length, 0);
 });
 
 test('chargers and lifts reserve real power only when requested', () => {

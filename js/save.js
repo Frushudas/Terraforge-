@@ -9,7 +9,7 @@ import {
 } from './world.js';
 
 export const SAVE_VERSION = 5;
-export const GAME_VERSION = '1.1.0';
+export const GAME_VERSION = '1.2.0';
 export { WORLD_GENERATION_VERSION };
 export const SAVE_FILENAME = 'terraforge-save.json';
 
@@ -27,6 +27,9 @@ const BACKUPS = {
   'migration-v4': ['migration-v4'],
 };
 const RECORDS = ['active', 'rolling', 'displaced', ...MIGRATION_RECORDS];
+const WORLD_INDEX = 'world-index';
+const LEGACY_WORLD = 'legacy';
+const WORLD_NAME_LIMIT = 60;
 const INSTALLATION_PATH = new URL('../', import.meta.url).pathname;
 const CONTROLS = ['auto', 'pc', 'mobile'];
 const RAW_CARGO = new Set(MATERIALS.flatMap(material => material.resource ? [material.resource] : []));
@@ -135,6 +138,8 @@ function recoveryCounts(value = {}) {
   return Object.fromEntries(entries);
 }
 
+const validWorldSeed = seed => Number.isSafeInteger(seed) || (typeof seed === 'string' && Boolean(seed.trim()));
+
 function validateFields(input, legacy) {
   const gameVersion = input.gameVersion ?? (legacy ? GAME_VERSION : undefined);
   if (typeof gameVersion !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)*$/.test(gameVersion)) invalid('game version');
@@ -149,7 +154,7 @@ function validateFields(input, legacy) {
   const player = record(input.player, 'player data');
   const stats = record(input.stats ?? (legacy ? {} : undefined), 'field statistics');
   const settings = record(input.settings ?? (legacy ? {} : undefined), 'settings');
-  if (!Number.isSafeInteger(world.seed) && (typeof world.seed !== 'string' || !world.seed.trim())) invalid('world seed');
+  if (!validWorldSeed(world.seed)) invalid('world seed');
   const generation = count(world.generation ?? (legacy ? 0 : undefined), 'world generation');
   const oreGenerationStart = world.oreGenerationStart === undefined && worldVersion === WORLD_GENERATION_VERSION
     ? 0
@@ -520,6 +525,54 @@ function parse(text) {
   }
 }
 
+async function readSave(source) {
+  if (typeof source?.text === 'function') {
+    try { source = await source.text(); } catch { throw new SaveError('unreadable-file', 'The browser could not open this save file.'); }
+  }
+  return typeof source === 'string' ? parse(source.replace(/^\uFEFF/, '')) : source;
+}
+
+function worldName(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > WORLD_NAME_LIMIT) {
+    throw new SaveError('world-name', `Enter a world name from 1 to ${WORLD_NAME_LIMIT} characters.`);
+  }
+  return name;
+}
+
+function worldIndex(value = []) {
+  if (!Array.isArray(value)) invalid('world list');
+  const worlds = new Map();
+  for (const entry of value) {
+    const { id, name, createdAt, updatedAt, seed } = record(entry, 'world entry');
+    if (typeof id !== 'string' || (id !== LEGACY_WORLD && !/^world-[a-z0-9-]+$/.test(id)) || worlds.has(id) ||
+      typeof name !== 'string' || !name.trim() || name.length > WORLD_NAME_LIMIT ||
+      !isCalendarDate(createdAt) || !isCalendarDate(updatedAt) || updatedAt < createdAt ||
+      (seed !== undefined && !validWorldSeed(seed))) invalid('world entry');
+    worlds.set(id, { id, name, createdAt, updatedAt, ...(seed === undefined ? {} : { seed }) });
+  }
+  return worlds;
+}
+
+function mergeWorldIndex(fallback, native) {
+  return new Map([...worldIndex(fallback), ...worldIndex(native)]);
+}
+
+function worldEntry(worlds, id) {
+  const entry = worlds.get(id);
+  if (!entry) throw new SaveError('world-not-found', 'This saved world could not be found.');
+  return entry;
+}
+
+function slotKey(id, key) {
+  return id === LEGACY_WORLD ? key : `world:${id}:${key}`;
+}
+
+function updateWorldEntry(entry, snapshot) {
+  const seed = snapshot?.world?.seed;
+  return { ...entry, updatedAt: Math.max(entry.updatedAt, Date.now()), ...(validWorldSeed(seed) ? { seed } : {}) };
+}
+
 function storageError(error) {
   if (error instanceof SaveError) return error;
   if (error?.name === 'QuotaExceededError') return new SaveError('storage-full', 'There is not enough browser storage to save this world.');
@@ -597,6 +650,8 @@ function runDatabase(database, select, decide) {
 }
 
 export class SaveStore {
+  #selectedWorldId = null;
+
   constructor({ indexedDB = browserStorage('indexedDB'), storage = browserStorage('localStorage'), scope = INSTALLATION_PATH } = {}) {
     this.storage = storage;
     this.localKey = `terraforge:${scope}:saves`;
@@ -610,6 +665,56 @@ export class SaveStore {
     const task = this.pending.then(work);
     this.pending = task.catch(() => {});
     return task;
+  }
+
+  get selectedWorldId() { return this.#selectedWorldId; }
+
+  listWorlds() {
+    return this.serial(() => this.runWorlds(worlds => ({
+      value: [...worlds.values()].sort((first, second) => second.updatedAt - first.updatedAt || first.name.localeCompare(second.name)),
+    })));
+  }
+
+  selectWorld(id) {
+    return this.serial(async () => {
+      await this.runWorlds(worlds => ({ value: worldEntry(worlds, id) }));
+      this.#selectedWorldId = id;
+      return this.loadSlot(id);
+    });
+  }
+
+  async createWorld(name, snapshot) {
+    const title = worldName(name);
+    const value = validateSave(snapshot);
+    return this.serial(async () => {
+      const entry = await this.runWorlds(worlds => {
+        const now = Date.now();
+        let id;
+        do {
+          id = `world-${globalThis.crypto?.randomUUID?.() ?? `${now.toString(36)}-${Math.random().toString(36).slice(2)}`}`;
+        } while (worlds.has(id));
+        const entry = { id, name: title, createdAt: now, updatedAt: now, seed: value.world.seed };
+        worlds.set(id, entry);
+        const records = { ...migrationBackup(snapshot, {}), active: value };
+        return { value: entry, write: Object.fromEntries(Object.entries(records).map(([key, data]) => [slotKey(id, key), data])) };
+      });
+      this.#selectedWorldId = entry.id;
+      return entry;
+    });
+  }
+
+  async importWorld(name, source) {
+    return this.createWorld(name, await readSave(source));
+  }
+
+  async renameWorld(id, name) {
+    const title = worldName(name);
+    return this.serial(() => this.runWorlds(worlds => {
+      const previous = worldEntry(worlds, id);
+      const entry = { ...previous, name: title, updatedAt: Math.max(previous.updatedAt, Date.now()) };
+      worlds.set(id, entry);
+      return { value: entry };
+    }));
   }
 
   localRecords({ optional = false, recover = false } = {}) {
@@ -649,19 +754,75 @@ export class SaveStore {
     }
   }
 
-  async run(select, decide, { recover = false } = {}) {
-    this.opened ??= openDatabase(this.database, this.databaseName);
-    const database = await this.opened;
-    const update = native => {
-      const transferred = database && native.active === undefined
-        ? this.localRecords({ optional: true, recover }) : {};
+  runWorlds(decide) {
+    return this.runStorage([WORLD_INDEX, ...RECORDS], (native, indexed) => {
+      const local = indexed ? this.localRecords({ optional: true, recover: true }) : {};
+      const worlds = mergeWorldIndex(local[WORLD_INDEX], native[WORLD_INDEX]);
+      const active = native.active ?? local.active ?? this.legacySave({ optional: true, recover: true });
+      const legacyExists = active !== undefined || RECORDS.some(key => native[key] !== undefined || local[key] !== undefined);
+      if (legacyExists && !worlds.has(LEGACY_WORLD)) {
+        const now = Date.now();
+        worlds.set(LEGACY_WORLD, updateWorldEntry({ id: LEGACY_WORLD, name: 'Legacy World', createdAt: now, updatedAt: now }, active));
+      } else if (worlds.has(LEGACY_WORLD) && worlds.get(LEGACY_WORLD).seed === undefined && validWorldSeed(active?.world?.seed)) {
+        worlds.set(LEGACY_WORLD, { ...worlds.get(LEGACY_WORLD), seed: active.world.seed });
+      }
+      const outcome = decide(worlds);
+      const index = [...worlds.values()];
+      if (JSON.stringify(native[WORLD_INDEX] ?? []) !== JSON.stringify(index)) {
+        outcome.write = { ...outcome.write, [WORLD_INDEX]: index };
+      }
+      return outcome;
+    }, { recover: true });
+  }
+
+  runNamed(slot, select, decide, recover) {
+    return this.runStorage([WORLD_INDEX, ...select.map(key => slotKey(slot, key))], (native, indexed) => {
+      const active = slotKey(slot, 'active');
+      const fallback = indexed && native[active] === undefined ? this.localRecords({ optional: true, recover }) : {};
+      const worlds = mergeWorldIndex(fallback[WORLD_INDEX], native[WORLD_INDEX]);
+      const entry = worldEntry(worlds, slot);
+      const records = {};
+      const transferred = {};
+      for (const key of RECORDS) {
+        const scoped = slotKey(slot, key);
+        if (fallback[scoped] !== undefined) transferred[scoped] = fallback[scoped];
+        if (native[scoped] !== undefined) records[key] = native[scoped];
+        else if (fallback[scoped] !== undefined) records[key] = fallback[scoped];
+      }
+      const outcome = decide(records, transferred[active] !== undefined);
+      if (outcome.write) {
+        worlds.set(slot, updateWorldEntry(entry, outcome.write.active));
+        outcome.write = { ...transferred, ...Object.fromEntries(Object.entries(outcome.write).map(([key, data]) => [slotKey(slot, key), data])),
+          [WORLD_INDEX]: [...worlds.values()] };
+      }
+      return outcome;
+    }, { recover });
+  }
+
+  run(select, decide, { recover = false, slot = null } = {}) {
+    if (slot && slot !== LEGACY_WORLD) return this.runNamed(slot, select, decide, recover);
+    return this.runStorage(slot ? [WORLD_INDEX, ...select] : select, (native, indexed) => {
+      const local = indexed && native.active === undefined ? this.localRecords({ optional: true, recover }) : {};
+      const transferred = Object.fromEntries(RECORDS.filter(key => local[key] !== undefined).map(key => [key, local[key]]));
       const records = { ...transferred };
       for (const key of RECORDS) if (native[key] !== undefined) records[key] = native[key];
-      if (records.active === undefined) records.active = this.legacySave({ optional: Boolean(database), recover });
+      if (records.active === undefined) records.active = this.legacySave({ optional: indexed, recover });
       const outcome = decide(records, transferred.active !== undefined);
-      if (outcome.write && database) outcome.write = { ...transferred, ...outcome.write };
+      if (outcome.write && indexed) outcome.write = { ...transferred, ...outcome.write };
+      if (outcome.write && slot) {
+        const worlds = mergeWorldIndex(local[WORLD_INDEX], native[WORLD_INDEX]);
+        const entry = worldEntry(worlds, slot);
+        worlds.set(slot, updateWorldEntry(entry, outcome.write.active));
+        outcome.write[WORLD_INDEX] = [...worlds.values()];
+      }
       return outcome;
-    };
+    }, { recover });
+  }
+
+  async runStorage(select, decide, { recover = false } = {}) {
+    this.opened ??= openDatabase(this.database, this.databaseName);
+    const database = await this.opened;
+    const update = native => decide(native, Boolean(database));
     let outcome;
     if (database) {
       outcome = await runDatabase(database, select, update);
@@ -688,7 +849,12 @@ export class SaveStore {
   }
 
   load() {
-    return this.serial(() => this.run(['active', ...MIGRATION_RECORDS], (records, transferred) => {
+    const slot = this.#selectedWorldId;
+    return this.serial(() => this.loadSlot(slot));
+  }
+
+  loadSlot(slot) {
+    return this.run(['active', ...MIGRATION_RECORDS], (records, transferred) => {
       if (records.active === undefined) return { value: null };
       const version = saveVersion(records.active);
       if (version === SAVE_VERSION) {
@@ -703,10 +869,11 @@ export class SaveStore {
       } catch (error) {
         return { error, write };
       }
-    }));
+    }, { slot });
   }
 
   async save(snapshot) {
+    const slot = this.#selectedWorldId;
     const value = validateSave(snapshot);
     return this.serial(() => this.run(['active', ...MIGRATION_RECORDS], records => {
       const write = { active: value };
@@ -716,16 +883,13 @@ export class SaveStore {
         Object.assign(write, migrationBackup(records.active, records));
       }
       return { value, write };
-    }));
+    }, { slot }));
   }
 
   import(source, { current } = {}) {
+    const slot = this.#selectedWorldId;
     return this.serial(async () => {
-      let input = source;
-      if (typeof input?.text === 'function') {
-        try { input = await input.text(); } catch { throw new SaveError('unreadable-file', 'The browser could not open this save file.'); }
-      }
-      const raw = typeof input === 'string' ? parse(input.replace(/^\uFEFF/, '')) : input;
+      const raw = await readSave(source);
       const value = validateSave(raw);
       const live = current === undefined ? undefined : validateSave(current);
       return this.run(['active', ...MIGRATION_RECORDS], records => {
@@ -733,21 +897,23 @@ export class SaveStore {
         const displaced = live ?? records.active;
         if (displaced !== undefined) write.displaced = displaced;
         return { value, write };
-      }, { recover: true });
+      }, { slot, recover: true });
     });
   }
 
   backup(kind = 'rolling') {
+    const slot = this.#selectedWorldId;
     return this.serial(() => {
       const keys = backupKeys(kind);
       return this.run(['active', ...keys], records => {
         const raw = findBackup(keys, records);
         return { value: raw === undefined ? null : validateSave(raw) };
-      });
+      }, { slot });
     });
   }
 
   restoreBackup(kind = 'rolling', { current } = {}) {
+    const slot = this.#selectedWorldId;
     return this.serial(() => {
       const keys = backupKeys(kind);
       const live = current === undefined ? undefined : validateSave(current);
@@ -759,7 +925,7 @@ export class SaveStore {
         const displaced = live ?? records.active;
         if (displaced !== undefined) write.displaced = displaced;
         return { value, write };
-      });
+      }, { slot });
     });
   }
 

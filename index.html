@@ -96,13 +96,14 @@
     <symbol id="icon-journal" viewBox="0 0 24 24"><path d="M5 3h14v18H5Zm3 0v18m3-13h5m-5 4h5m-5 4h3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-satchel" viewBox="0 0 24 24"><path d="M8 8V5h8v3m-12 0h16v12H4Zm0 5h16m-10 0v3h4v-3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-controls" viewBox="0 0 24 24"><path d="M2.5 7h19v10h-19Zm3 3v1m3-1v1m3-1v1m3-1v1m3-1v1m-9 3h7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></symbol>
+    <symbol id="icon-world" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 15l4-4 3 3 4-5 5 6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 8h1v1H9z" fill="currentColor"/></symbol>
     <symbol id="icon-location" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
     <symbol id="icon-jump" viewBox="0 0 24 24"><path d="M12 18V5m-5 5 5-5 5 5M6 21h12" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
   </svg>
 
-  <div class="game-shell" id="game-shell" data-controls="pc">
+  <div class="game-shell" id="game-shell" data-controls="pc" data-title="true" inert aria-hidden="true">
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand" aria-label="Terraforge">
@@ -208,6 +209,41 @@
       </div>
     </footer>
   </div>
+
+  <main class="title-screen" id="title-screen" aria-labelledby="title-brand">
+    <div class="title-content">
+      <div class="title-logo">
+        <svg class="title-mark" aria-hidden="true"><use href="#icon-mark"></use></svg>
+        <h1 id="title-brand">Terra<span>forge</span></h1>
+      </div>
+      <section class="world-picker" aria-labelledby="title-heading">
+        <header class="world-picker-header">
+          <h2 id="title-heading" tabindex="-1">Worlds</h2>
+          <button type="button" class="world-picker-button" id="title-new" disabled>New world</button>
+        </header>
+        <div class="world-picker-body">
+          <p class="title-message" id="title-message" role="status">Loading worlds…</p>
+          <div id="title-selection">
+            <p class="world-empty" id="title-empty" hidden>Create a world or import a save to begin.</p>
+            <ul class="world-list" id="title-worlds" aria-label="Saved worlds"></ul>
+            <div class="world-picker-actions">
+              <button type="button" class="world-picker-button" id="title-import" data-action="world-import" disabled>Import save</button>
+              <button type="button" class="world-picker-button" id="title-rename" hidden disabled>Rename</button>
+              <button type="button" class="world-picker-button primary" id="title-play" hidden disabled>Play<svg class="glyph" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
+            </div>
+          </div>
+          <form id="title-editor" hidden>
+            <label class="world-field" for="title-world-name"><span>World name</span><input id="title-world-name" name="name" autocomplete="off" required></label>
+            <label class="world-field" id="title-seed-field" for="title-world-seed"><span>World seed <small>Optional</small></span><input id="title-world-seed" name="seed" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+            <div class="world-picker-actions">
+              <button type="button" class="world-picker-button" id="title-cancel">Cancel</button>
+              <button type="submit" class="world-picker-button primary" id="title-submit">Create world</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
 
   <div class="dialog-layer" id="dialog-layer" hidden>
     <div class="dialog-backdrop" data-action="close"></div>

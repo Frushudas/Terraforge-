@@ -84,6 +84,90 @@ test('world and preferences survive storage reload and a portable transfer', asy
   assert.equal(new World(restored.world.seed, restored.world).get(4, 0), MAT.AIR);
 });
 
+test('named worlds preserve the old active save and scope progress and backups to each slot', async () => {
+  const storage = memoryStorage();
+  const previous = openStore(storage);
+  const original = snapshot('old-world');
+  const progressed = { ...original, credits: original.credits + 75 };
+  await previous.save(original);
+  await previous.save(progressed);
+
+  const store = openStore(storage);
+  const [legacy] = await store.listWorlds();
+  assert.equal(legacy.name, 'Legacy World');
+  assert.equal(legacy.seed, 'old-world');
+  assert.equal(store.selectedWorldId, null);
+  assert.deepEqual(await store.selectWorld(legacy.id), progressed);
+  assert.deepEqual(await store.backup(), original);
+
+  const eastState = snapshot('east');
+  const westState = snapshot('west');
+  const east = await store.createWorld(' Eastern Dig ', eastState);
+  const west = await store.createWorld('Western Dig', westState);
+  assert.notEqual(west.id, east.id);
+  assert.equal(east.seed, 'east');
+  assert.equal(store.selectedWorldId, west.id);
+  assert.equal(await store.backup(), null);
+  await store.save({ ...westState, credits: 202 });
+  assert.deepEqual(await store.backup(), westState);
+
+  const changing = store.selectWorld(east.id);
+  const lastWestSave = store.save({ ...westState, credits: 240 });
+  assert.deepEqual(await changing, eastState);
+  await lastWestSave;
+  assert.equal(store.selectedWorldId, east.id);
+  assert.deepEqual(await store.load(), eastState);
+  assert.equal(await store.backup(), null);
+  assert.equal((await store.renameWorld(east.id, 'East Prospect')).id, east.id);
+
+  const reopened = openStore(storage);
+  assert.deepEqual(new Set((await reopened.listWorlds()).map(({ name }) => name)), new Set(['Legacy World', 'East Prospect', 'Western Dig']));
+  assert.equal((await reopened.selectWorld(west.id)).credits, 240);
+  assert.equal((await reopened.backup()).credits, 202);
+  assert.deepEqual(await reopened.selectWorld(legacy.id), progressed);
+  assert.deepEqual(await reopened.backup(), original);
+});
+
+test('title imports create independent slots and keep old-format migration records', async () => {
+  const store = openStore();
+  assert.deepEqual(await store.listWorlds(), []);
+  const old = stageTwoSnapshot('from-file');
+  const imported = await store.importWorld('Imported Dig', new Blob([JSON.stringify(old)]));
+  assert.equal(store.selectedWorldId, imported.id);
+  const migrated = validateSave(old);
+  assert.deepEqual(await store.load(), migrated);
+  assert.deepEqual(await store.backup('migration-v2'), migrated);
+
+  const coastal = snapshot('coastal');
+  const second = await store.createWorld('Coastal Dig', coastal);
+  await store.import(JSON.stringify(snapshot('replacement')));
+  assert.deepEqual(await store.backup('displaced'), coastal);
+  assert.equal((await store.load()).world.seed, 'replacement');
+  assert.equal((await store.listWorlds()).find(world => world.id === second.id).seed, 'replacement');
+  assert.deepEqual(await store.selectWorld(imported.id), migrated);
+  assert.equal(await store.backup('displaced'), null);
+  await assert.rejects(store.selectWorld('world-missing'), { code: 'world-not-found' });
+  await assert.rejects(store.renameWorld('world-missing', 'Missing'), { code: 'world-not-found' });
+  await assert.rejects(store.createWorld('   ', coastal), { code: 'world-name' });
+  await assert.rejects(store.importWorld('Broken transfer', new Blob(['{'])), { code: 'invalid-json' });
+  assert.equal(store.selectedWorldId, imported.id);
+  assert.equal((await store.listWorlds()).length, 2);
+  assert.equal((await store.selectWorld(second.id)).world.seed, 'replacement');
+});
+
+test('a corrupt named legacy world remains selectable for backup recovery', async () => {
+  const storage = memoryStorage();
+  const store = openStore(storage);
+  const backup = snapshot('recoverable');
+  storage.setItem(store.localKey, JSON.stringify({ format: 1, saves: { active: { version: 9999 }, rolling: backup } }));
+  const [entry] = await store.listWorlds();
+  await assert.rejects(store.selectWorld(entry.id), { code: 'future-version' });
+  assert.equal(store.selectedWorldId, entry.id);
+  assert.deepEqual(await store.restoreBackup(), backup);
+  assert.deepEqual(await store.load(), backup);
+  assert.equal(JSON.parse(storage.getItem(store.localKey)).saves.displaced.version, 9999);
+});
+
 test('construction layers round-trip and wrong-layer terrain IDs cannot replace a save', async () => {
   const plain = snapshot();
   assert.equal('background' in validateSave(plain).world, false);

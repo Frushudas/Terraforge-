@@ -4,6 +4,8 @@ Terraforge is a single-player browser game about exploring a continuous undergro
 
 [Play Terraforge on GitHub Pages](https://frushudas.github.io/Terraforge-/)
 
+Choose a saved world from the title screen or give a new world a name. Each world keeps its own terrain, gear, Credits, and research. A save from an earlier release appears as **Legacy World**. Use **Rename** to give it a name and **Pause → World Menu** to switch worlds.
+
 ## Play locally
 
 Switch to the branch you want to test, then run `npm start` from the project directory and open [localhost:3000](http://localhost:3000/). The server uses Python 3 and serves the files in the current checkout. Run the simulation tests with `npm test` using Node.js.
@@ -47,7 +49,9 @@ Buy machinery from **Foundry Supply** in Rustwater, or visit **Mill Supply** in 
 
 Put a coal generator near the basic machines and fuel it with **Load 1** or **Load stack**. Wire higher-tier equipment to power with the required cable grade. Use **Collect** at the crate to take the finished material and sell it at an ore exchange. Advanced refineries increase the value of fired goods.
 
-Production advances during active play. It pauses while the game is paused, hidden, or unfocused, and after two minutes without input. Reopening the game resumes saved factory progress.
+**Pause → Factory Monitor** shows machine locations, power, and bottlenecks. The Ore Washer feeds the Industrial Smelter, and the Alloy Foundry combines ingredients such as copper and tin ingots into bronze. Load an Automatic Maintenance Station with spare bits and place it beside a miner.
+
+Production pauses while the game is paused, hidden, or unfocused, and after two minutes without input. For optional production between sessions, enable **Settings → Offline factory production** in the current world. On reopening, it runs up to 10 minutes with stored fuel, inputs, and capacity.
 
 ## Drive a mining rig
 
@@ -69,7 +73,7 @@ Buy brighter lamps and geological scanners at the **Survey Station** in western 
 
 ## Prepare for earthquakes
 
-The world schedules earthquakes at deterministic intervals of 30–60 real days. Open **Pause → Geology** to see the next date and recent events. When you reopen a world after its due date, missed geological events apply before play resumes. Factory production advances only during active play.
+The world schedules earthquakes at deterministic intervals of 30–60 real days. Open **Pause → Geology** to see the next date and recent events. Overdue events apply when you open the world. The first earthquake in a legacy world introduces scattered ore deposits in exposed ground.
 
 Buy bracing from **Frame & Rail** and reinforce important rooms in Build mode. The placement preview shows the cells the bracing can protect. Use stronger bracing as you go deeper. Permanent reinforcement is available within the upper quarter of the underground world.
 
@@ -79,11 +83,13 @@ After a quake, open **Pause → Recovery** and choose **Recover all** to return 
 
 One completed chapter of any book earns 100 Research Points. Paste the chapter code into **Pause → Redeem Code**. Visit the **Research Center** east of Rig Works to unlock equipment licences. Each licence lists the seller and Credits price, and some late licences also require mineral samples. [Reading code generation](./READING_CODES.md)
 
+Copper Resonance unlocks the Copper Echo for 50 RP and Iron Tracing unlocks the Iron Trace for 55 RP. Signal Calibration improves both. Ore Washing starts a processing route for 55 RP. Silo Dispatch and the Service Gantry add capabilities to your installed factory equipment.
+
 The source registries list equipment, construction kits, power hardware, and research requirements. [Equipment](./js/equipment.js) · [Industrial kits](./js/industry.js) · [Power](./js/power.js) · [Research](./js/research.js)
 
 ## Save and move a world
 
-Terraforge saves locally during play. Choose **Pause → Save** to commit your latest progress before leaving. Choose **Export Save** to download `terraforge-save.json`. On another device or hosting address, pause and choose **Import Save** to load that file. Use **Restore Backup** for local recovery. [Save format and migrations](./SAVE_FORMAT.md)
+Terraforge saves the current world locally during play. Choose **Pause → Save** to commit progress or **Export Save** to download that world as `terraforge-save.json`. Import from the title screen to keep it as a separate world. Use **Restore Backup** to restore the current world's backup. [Save format and migrations](./SAVE_FORMAT.md)
 
 ## Host on GitHub Pages
 

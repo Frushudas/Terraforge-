@@ -4,6 +4,7 @@ const heldKeys = ['jump', 'mine'];
 const STICK_DEAD_ZONE = 0.12;
 const constructionIcons = { brick: 'block', platform: 'catwalk', light: 'lamp', machine: 'machinery', miner: 'machinery', scanner: 'radar', vehicle: 'rig', cargo_lift: 'lift', cargoLift: 'lift' };
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const worldDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 function element(tag, className, value) {
   const node = document.createElement(tag);
@@ -55,6 +56,14 @@ export class UI {
       'progress-count', 'resource-list', 'dialog-subtitle', 'dialog-title', 'dialog-categories', 'dialog-content', 'dialog-actions',
       'mobile-objective', 'mobile-objective-title', 'mobile-objective-count', 'mobile-objective-description',
     ].map((id) => [id, document.getElementById(id)]));
+    this.title = document.getElementById('title-screen');
+    this.worldMenu = Object.fromEntries([
+      'heading', 'message', 'selection', 'empty', 'worlds', 'new', 'import', 'rename', 'play',
+      'editor', 'world-name', 'world-seed', 'seed-field', 'submit', 'cancel',
+    ].map(key => [key, document.getElementById(`title-${key}`)]));
+    this.titleWorlds = [];
+    this.titleMode = 'list';
+    this.titleLoading = true;
     this.researchReadout = this.shell.querySelector('.research-readout');
     this.held = Object.fromEntries(heldKeys.map((key) => [key, false]));
     this.pointers = new Map();
@@ -90,14 +99,160 @@ export class UI {
     });
     window.addEventListener('blur', () => this.resetHeld());
     this.layer.addEventListener('keydown', (event) => this.keepFocus(event));
+    this.worldMenu.new.addEventListener('click', () => this.editTitle('create'));
+    this.worldMenu.rename.addEventListener('click', () => this.editTitle('rename'));
+    this.worldMenu.cancel.addEventListener('click', () => this.cancelTitleEditor());
+    this.worldMenu.play.addEventListener('click', () => publish('world-play', this.titleSelected));
+    this.worldMenu.editor.addEventListener('submit', event => this.submitTitleEditor(event));
+    this.title.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && this.titleMode !== 'list' && !this.titleLoading) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.cancelTitleEditor();
+      }
+    });
   }
 
   get isOpen() {
     return !this.layer.hidden;
   }
 
+  get isTitleOpen() {
+    return !this.title.hidden;
+  }
+
+  titleScreen({ worlds = [], selected, error, loading = false } = {}) {
+    const opening = !this.isTitleOpen || !this.titleInitialized;
+    this.titleInitialized = true;
+    this.titleWorlds = worlds;
+    this.titleSelected = [selected, this.titleSelected, worlds[0]?.id]
+      .find(id => worlds.some(world => world.id === id));
+    this.titleLoading = loading;
+    this.titleError = error;
+    if (this.titleSubmitting && !loading) {
+      this.titleSubmitting = false;
+      if (!error) this.titleMode = 'list';
+    }
+    this.title.hidden = false;
+    this.shell.dataset.title = 'true';
+    this.shell.inert = true;
+    this.shell.setAttribute('aria-hidden', 'true');
+    this.renderTitle();
+    if (opening) {
+      this.resetHeld();
+      this.worldMenu.heading.focus({ preventScroll: true });
+    }
+  }
+
+  hideTitleScreen() {
+    this.title.hidden = true;
+    delete this.shell.dataset.title;
+    this.titleMode = 'list';
+    this.titleSubmitting = false;
+    this.shell.inert = this.isOpen;
+    if (!this.isOpen) this.shell.removeAttribute('aria-hidden');
+  }
+
+  editTitle(mode) {
+    this.titleMode = mode;
+    this.titleError = '';
+    const selected = this.titleWorlds.find(world => world.id === this.titleSelected);
+    this.worldMenu['world-name'].value = mode === 'rename' ? selected?.name ?? '' : '';
+    this.worldMenu['world-seed'].value = '';
+    this.renderTitle();
+    this.worldMenu['world-name'].focus();
+    if (mode === 'rename') this.worldMenu['world-name'].select();
+  }
+
+  cancelTitleEditor() {
+    const trigger = this.titleMode === 'rename' ? this.worldMenu.rename : this.worldMenu.new;
+    this.titleMode = 'list';
+    this.titleError = '';
+    this.renderTitle();
+    trigger.focus({ preventScroll: true });
+  }
+
+  submitTitleEditor(event) {
+    event.preventDefault();
+    if (this.titleLoading || this.titleMode === 'list') return;
+    const menu = this.worldMenu;
+    menu['world-name'].value = menu['world-name'].value.trim();
+    if (!menu.editor.reportValidity()) return;
+    const { name, seed } = Object.fromEntries(new FormData(menu.editor));
+    const creating = this.titleMode === 'create';
+    this.titleSubmitting = true;
+    this.titleLoading = true;
+    this.titleError = '';
+    this.renderTitle();
+    if (creating) publish('world-create', undefined, { name, seed: seed.trim() });
+    else publish('world-rename', this.titleSelected, { name });
+  }
+
+  renderTitle() {
+    const menu = this.worldMenu;
+    const listing = this.titleMode === 'list';
+    const creating = this.titleMode === 'create';
+    const busy = this.titleLoading;
+    const hasWorlds = this.titleWorlds.length > 0;
+    text(menu.heading, listing ? 'Worlds' : creating ? 'New world' : 'Rename world');
+    text(menu.submit, creating ? 'Create world' : 'Rename world');
+    const message = this.titleError || (busy ? (listing ? 'Loading worlds…' : 'Saving world…') : '');
+    menu.message.hidden = !message;
+    menu.message.setAttribute('role', this.titleError ? 'alert' : 'status');
+    text(menu.message, message);
+    menu.selection.hidden = !listing;
+    menu.editor.hidden = listing;
+    menu.new.hidden = !listing;
+    menu['seed-field'].hidden = !creating;
+    menu.empty.hidden = hasWorlds || busy;
+    menu.rename.hidden = !hasWorlds;
+    menu.play.hidden = !hasWorlds;
+    for (const control of [menu.new, menu.import, menu.rename, menu.play, menu.submit, menu.cancel, menu['world-name']]) {
+      control.disabled = busy;
+    }
+    menu['world-seed'].disabled = busy || !creating;
+    if (listing) this.renderWorldList();
+  }
+
+  renderWorldList() {
+    const list = this.worldMenu.worlds;
+    const fingerprint = JSON.stringify([this.titleWorlds, this.titleSelected, this.titleLoading]);
+    if (this.titleFingerprint === fingerprint) return;
+    this.titleFingerprint = fingerprint;
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.worldId : undefined;
+    const rows = this.titleWorlds.map(world => {
+      const row = element('li');
+      const button = element('button', 'world-option');
+      button.type = 'button';
+      button.disabled = this.titleLoading;
+      button.dataset.worldId = world.id;
+      button.setAttribute('aria-pressed', String(world.id === this.titleSelected));
+      const info = element('span', 'world-option-info');
+      info.append(element('strong', null, world.name));
+      const played = world.lastPlayed && new Date(world.lastPlayed);
+      if (played && Number.isFinite(played.getTime())) {
+        const stamp = element('time', null, `Last played ${worldDate.format(played)}`);
+        stamp.dateTime = played.toISOString();
+        info.append(stamp);
+      }
+      if (world.seed !== undefined && world.seed !== '') info.append(element('span', 'world-seed', `Seed ${world.seed}`));
+      button.append(icon('world', 'location'), info);
+      button.addEventListener('click', () => {
+        this.titleSelected = world.id;
+        this.renderWorldList();
+        publish('world-select', world.id);
+      });
+      row.append(button);
+      return row;
+    });
+    list.replaceChildren(...rows);
+    if (focused && !this.titleLoading) {
+      rows.find(row => row.firstElementChild.dataset.worldId === focused)?.firstElementChild.focus({ preventScroll: true });
+    }
+  }
+
   startHold(event, button) {
-    if (button.disabled || this.isOpen || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (button.disabled || this.isOpen || this.isTitleOpen || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     const key = button.dataset.hold;
     this.pointers.set(event.pointerId, button);
@@ -117,7 +272,7 @@ export class UI {
   }
 
   startStick(event) {
-    if (this.isOpen || this.stickPointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (this.isOpen || this.isTitleOpen || this.stickPointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     this.stickPointer = event.pointerId;
     const bounds = this.stick.getBoundingClientRect();
@@ -516,8 +671,8 @@ export class UI {
   close() {
     if (!this.isOpen) return;
     this.layer.hidden = true;
-    this.shell.inert = false;
-    this.shell.removeAttribute('aria-hidden');
+    this.shell.inert = this.isTitleOpen;
+    if (!this.isTitleOpen) this.shell.removeAttribute('aria-hidden');
     this.previousFocus?.focus?.({ preventScroll: true });
     this.previousFocus = null;
   }

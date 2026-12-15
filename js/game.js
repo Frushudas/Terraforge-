@@ -449,7 +449,7 @@ export class Game {
     }
     const x = this.player.x + this.player.width / 2;
     const y = this.player.y + this.player.height / 2;
-    const marks = scanWorld(this.world, x, y, id);
+    const marks = scanWorld(this.world, x, y, id, { calibrated: this.research.unlocked.includes('field_calibration') });
     this.scan = { x, y, marks, radius: scanner.radius * TILE, remaining: 6, maxTime: 6 };
     this.scanCooldown = 9;
     return { ok: true, marks };
@@ -852,9 +852,11 @@ export class Game {
   }
 
   stepFactory(dt, attended = true) {
-    const efficient = this.research.unlocked.includes('energy_efficiency');
+    const { unlocked } = this.research;
     this.factory.step(dt, this.world, (x, y) => !pavedTile(x, y), {
-      ...(efficient ? EFFICIENT_FACTORY : undefined),
+      ...(unlocked.includes('energy_efficiency') ? EFFICIENT_FACTORY : undefined),
+      siloDispatch: unlocked.includes('silo_dispatch'),
+      serviceGantry: unlocked.includes('service_gantry'),
       network: this.network, needsPower: machine => attended && this.infrastructure.needsPower(machine),
     });
     if (attended) this.infrastructure.transferCharge(this.factory, dt);

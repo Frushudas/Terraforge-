@@ -149,6 +149,14 @@ export const LIGHTS = {
 
 export const SCANNERS = {
   detector: { id: 'detector', name: 'Mineral Detector', cost: 310, research: 0, radius: 13, resolution: 5, minimum: 1, description: 'Marks approximate metallic deposits nearby.' },
+  copper_echo: {
+    id: 'copper_echo', name: 'Copper Echo', cost: 440, research: 50, radius: 20, resolution: 3, minimum: 1,
+    ore: MAT.COPPER, maxMarkers: 8, description: 'Marks nearby copper pockets without interference from other deposits.',
+  },
+  iron_trace: {
+    id: 'iron_trace', name: 'Iron Trace', cost: 620, research: 55, radius: 23, resolution: 4, minimum: 1,
+    ore: MAT.IRON, maxMarkers: 8, description: 'Tracks iron deposits with a longer, coarser sweep for steel production.',
+  },
   portable: { id: 'portable', name: 'Geological Scanner', cost: 800, research: 5, radius: 22, resolution: 4, minimum: 1, description: 'Distinguishes metal and mineral signatures over a wider radius.' },
   advanced: { id: 'advanced', name: 'Advanced Scanner', cost: 1850, research: 12, radius: 32, resolution: 3, cavities: true, minimum: 1, description: 'Finds nearby deposits and pockets of open ground.' },
   radar: { id: 'radar', name: 'Mounted Geological Radar', cost: 3650, research: 20, radius: 48, resolution: 3, cavities: true, mounted: true, minimum: 2, description: 'A vehicle-mounted survey array for dense rock and large voids.' },
@@ -426,7 +434,7 @@ function addMarker(markers, scan, tx, ty, kind, color, distance) {
   const key = `${cellX},${cellY},${kind}`;
   const previous = markers.get(key);
   if (previous && previous.distance <= distance) return;
-  const certainty = Math.max(0.25, 1 - distance / (scan.radius * 1.25));
+  const certainty = Math.min(1, Math.max(0.25, 1 - distance / (scan.radius * 1.25)) + (scan.certaintyBonus ?? 0));
   markers.set(key, {
     tx: cellX * scan.resolution + scan.resolution / 2,
     ty: cellY * scan.resolution + scan.resolution / 2,
@@ -434,9 +442,13 @@ function addMarker(markers, scan, tx, ty, kind, color, distance) {
   });
 }
 
-export function scanWorld(world, px, py, scannerId) {
-  const scan = SCANNERS[scannerId];
-  if (!scan) return [];
+/** Survey from a world-pixel position and return approximate signals in tile coordinates. */
+export function scanWorld(world, px, py, scannerId, { calibrated = false } = {}) {
+  const scanner = SCANNERS[scannerId];
+  if (!scanner) return [];
+  const scan = calibrated && scanner.ore !== undefined
+    ? { ...scanner, resolution: scanner.resolution - 1, certaintyBonus: 0.08 }
+    : scanner;
   const centerX = Math.floor(px / TILE);
   const centerY = Math.floor(py / TILE);
   const basic = scannerId === 'detector';
@@ -448,6 +460,7 @@ export function scanWorld(world, px, py, scannerId) {
       const tx = centerX + x;
       const ty = centerY + y;
       const id = world.get(tx, ty);
+      if (scan.ore !== undefined && id !== scan.ore) continue;
       const profile = ORE_PROFILES[id];
       const category = profile?.kind === 'gem' ? 'crystal' : profile?.group === 'endgame' ? 'exotic' : profile?.kind;
       const signature = SIGNATURES[id] ?? (profile && [category, MATERIALS[id].accent]);
@@ -458,5 +471,5 @@ export function scanWorld(world, px, py, scannerId) {
       }
     }
   }
-  return [...markers.values()].sort((a, b) => a.distance - b.distance).slice(0, 40);
+  return [...markers.values()].sort((a, b) => a.distance - b.distance).slice(0, scan.maxMarkers ?? 40);
 }

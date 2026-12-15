@@ -150,7 +150,7 @@ export const BUILD = Object.freeze(Object.fromEntries([
     w: 2, capacity: 100, research: 8,
   }),
   kit('storage_silo', 'Storage Silo', 'crate', '#95a1a1', 580, 'Stores up to 500 materials or spare drill bits.', {
-    w: 2, h: 2, capacity: 500,
+    w: 2, h: 2, capacity: 500, dispatchInterval: 0.3,
   }),
   kit('generator_mk2', 'Industrial generator', 'generator', '#edb76b', 235, 'Supplies up to 9 power within twelve tiles.', {
     w: 2, supply: 9, radius: 12, fuelSeconds: 150, capacity: 24, research: 14,
@@ -338,6 +338,7 @@ function makeObject(id, x, y, dir, saved = {}) {
     object.status = minerBitStatus(object).status ?? 'Installed';
   }
   if (BUILD[id].selective) object.ore = saved.ore ?? null;
+  if (BUILD[id].dispatchInterval) object.dispatch = saved.dispatch ?? false;
   if (BUILD[id].kind === 'drone') {
     object.drone = copyDrone(saved.drone);
     object.surveyWait = 0;
@@ -367,11 +368,12 @@ function supportsOutput(build, key) {
   return build.kind === 'belt' && Boolean(resourceInfo(key) || isSpareBit(key));
 }
 
-function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, bit, bitWear, ore, drone }) {
+function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, bit, bitWear, ore, drone, dispatch }) {
   return { id, x, y, dir, buffer: buffer.slice(), output: output.slice(), progress, fuel, drillDepth, lane,
     ...(BUILD[id].kind === 'miner' ? { bit, bitWear } : {}),
     ...(BUILD[id].selective ? { ore } : {}),
-    ...(BUILD[id].kind === 'drone' ? { drone: copyDrone(drone) } : {}) };
+    ...(BUILD[id].kind === 'drone' ? { drone: copyDrone(drone) } : {}),
+    ...(BUILD[id].dispatchInterval ? { dispatch } : {}) };
 }
 
 function validItems(items, capacity, accepts) {
@@ -445,7 +447,11 @@ export function validateFactorySnapshot(snapshot) {
     const drill = validateMinerBit(build, saved);
     const filter = validateOreFilter(build, saved);
     const flight = validateDrone(build, saved, output);
-    return storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, ...drill, ...filter, ...flight });
+    const { dispatch = false } = saved;
+    if (Object.hasOwn(saved, 'dispatch') && (!build.dispatchInterval || typeof dispatch !== 'boolean')) {
+      throw new TypeError('Invalid silo dispatch setting.');
+    }
+    return storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, dispatch, ...drill, ...filter, ...flight });
   });
 }
 
@@ -905,17 +911,37 @@ export class Factory {
     return success({ object, ore });
   }
 
-  #maintenanceJob(station, build) {
-    const neighbors = new Set();
+  setSiloDispatch(x, y, enabled) {
+    const object = this.at(x, y);
+    if (!BUILD[object?.id]?.dispatchInterval) return failure('Aim at a storage silo.');
+    if (typeof enabled !== 'boolean') return failure('Choose whether to dispatch stock.');
+    object.dispatch = enabled;
+    return success({ object, dispatch: enabled });
+  }
+
+  #maintenanceJob(station, build, world, serviceGantry) {
+    const adjacent = new Set();
+    const beyond = new Set();
+    const reach = serviceGantry ? 3 : 1;
+    const checkLine = (x, y, dx, dy) => {
+      for (let distance = 0; distance < reach; distance++, x += dx, y += dy) {
+        const machine = this.at(x, y);
+        if (machine) {
+          (distance === 0 ? adjacent : beyond).add(machine);
+          break;
+        }
+        if (world.isSolid(x, y)) break;
+      }
+    };
     for (let dx = 0; dx < build.w; dx++) {
-      neighbors.add(this.at(station.x + dx, station.y - 1));
-      neighbors.add(this.at(station.x + dx, station.y + build.h));
+      checkLine(station.x + dx, station.y - 1, 0, -1);
+      checkLine(station.x + dx, station.y + build.h, 0, 1);
     }
     for (let dy = 0; dy < build.h; dy++) {
-      neighbors.add(this.at(station.x - 1, station.y + dy));
-      neighbors.add(this.at(station.x + build.w, station.y + dy));
+      checkLine(station.x - 1, station.y + dy, -1, 0);
+      checkLine(station.x + build.w, station.y + dy, 1, 0);
     }
-    for (const miner of neighbors) {
+    for (const miner of new Set([...adjacent, ...beyond])) {
       const current = minerBitStatus(miner);
       if (!current?.status) continue;
       const hardness = Math.min(BUILD[miner.id].hardness, current.bit?.hardness ?? Infinity);
@@ -956,7 +982,8 @@ export class Factory {
     return buriedMachines.length;
   }
 
-  step(dt, world, canExcavate = unrestricted, { efficiency = 1, network, needsPower = standby } = {}) {
+  step(dt, world, canExcavate = unrestricted,
+    { efficiency = 1, network, needsPower = standby, siloDispatch = false, serviceGantry = false } = {}) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     const seconds = Math.min(dt, 0.1);
     const fuelUse = Number.isFinite(efficiency) ? Math.min(1, Math.max(0.5, efficiency)) : 1;
@@ -987,6 +1014,10 @@ export class Factory {
       if (build.kind === 'generator' || build.kind === 'battery') continue;
       if (build.kind === 'crate') {
         machine.status = machine.buffer.length >= build.capacity ? 'Storage full' : 'Ready';
+        if (siloDispatch && machine.dispatch) {
+          machine.progress = Math.max(0, machine.progress - seconds);
+          if (machine.progress > 0) machine.status = 'Dispatching stock';
+        }
         continue;
       }
       const belt = build.kind === 'belt';
@@ -1019,7 +1050,7 @@ export class Factory {
         machine.status = 'Waiting for two alloy ingredients';
         continue;
       }
-      const service = maintenance ? this.#maintenanceJob(machine, build) : null;
+      const service = maintenance ? this.#maintenanceJob(machine, build, world, serviceGantry) : null;
       if (maintenance && !service) {
         machine.status = 'Waiting for a miner that needs a compatible bit';
         continue;
@@ -1088,8 +1119,24 @@ export class Factory {
 
     const transfers = [];
     for (const source of this.objects) {
-      if (!source.output.length) continue;
       const build = BUILD[source.id];
+      if (siloDispatch && source.dispatch) {
+        if (!source.buffer.length || source.progress > 0) continue;
+        const target = this.at(...outlet(source, build, 0));
+        const targetBuild = target && BUILD[target.id];
+        if (!target || target === source || freeInputSlots(target, targetBuild) <= 0) {
+          source.status = 'Dispatch outlet blocked';
+          continue;
+        }
+        const index = source.buffer.findIndex(key => supportsInput(targetBuild, key));
+        if (index < 0) {
+          source.status = 'No compatible stock at outlet';
+          continue;
+        }
+        transfers.push({ source, target, key: source.buffer[index], items: source.buffer, index, dispatch: true });
+        continue;
+      }
+      if (!source.output.length) continue;
       const key = source.output[0];
       let lanes = [0];
       if (build.split) lanes = [source.lane, 1 - source.lane];
@@ -1098,15 +1145,23 @@ export class Factory {
         const target = this.at(...outlet(source, build, lane));
         const targetBuild = target && BUILD[target.id];
         if (!target || target === source || freeInputSlots(target, targetBuild) <= 0 || !supportsInput(targetBuild, key)) continue;
-        transfers.push({ source, target, key, lane });
+        transfers.push({ source, target, key, lane, items: source.output, index: 0 });
         break;
       }
     }
-    for (const { source, target, key, lane } of transfers) {
+    for (const { source, target, key, lane, items, index, dispatch } of transfers) {
       const targetBuild = BUILD[target.id];
-      if (freeInputSlots(target, targetBuild) <= 0 || source.output[0] !== key) continue;
-      source.output.shift();
+      if (freeInputSlots(target, targetBuild) <= 0 || items[index] !== key) {
+        if (dispatch) source.status = 'Dispatch outlet blocked';
+        continue;
+      }
+      items.splice(index, 1);
       target.buffer.push(key);
+      if (dispatch) {
+        source.progress = BUILD[source.id].dispatchInterval;
+        source.status = 'Dispatching stock';
+        source.active = true;
+      }
       if (BUILD[source.id].split) source.lane = 1 - lane;
     }
 

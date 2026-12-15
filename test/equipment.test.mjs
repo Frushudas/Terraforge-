@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  DRILL_BITS, VEHICLES, advanceDrillBit, cargoCount, createVehicle, defaultDrillBit,
+  DRILL_BITS, SCANNERS, VEHICLES, advanceDrillBit, cargoCount, createVehicle, defaultDrillBit,
   drillBitRemaining, installDrillBit, scanWorld, stepVehicle,
 } from '../js/equipment.js';
 import { createPlayer, stepPlayer } from '../js/player.js';
@@ -326,4 +326,41 @@ test('scanner reports approximate signatures based on capability', () => {
   assert.notEqual(basic[0].tx, 3);
   const advanced = scanWorld(world, 0, 4 * TILE, 'advanced');
   assert.deepEqual(new Set(advanced.map(marker => marker.kind)), new Set(['metal', 'crystal', 'void']));
+});
+
+test('copper and iron instruments reject other ore signatures and keep coarse signals in range', () => {
+  const world = terrain((x, y) => {
+    if (y !== 30) return MAT.GRANITE;
+    if (x === 6 || x === 7 || x === 21) return MAT.COPPER;
+    if (x === 22 || x === 24) return MAT.IRON;
+    if (x === 9) return MAT.TIN;
+    return MAT.GRANITE;
+  });
+  const copper = scanWorld(world, 0, 30 * TILE, 'copper_echo');
+  const iron = scanWorld(world, 0, 30 * TILE, 'iron_trace');
+  assert.deepEqual(copper.map(mark => [mark.tx, mark.ty, mark.distance]), [[7.5, 31.5, 6]]);
+  assert.deepEqual(iron.map(mark => [mark.tx, mark.ty, mark.distance]), [[22, 30, 22]]);
+  assert.notEqual(copper[0].color, iron[0].color);
+  assert.equal(SCANNERS.detector.research, 0);
+});
+
+test('field calibration tightens specialist signals without widening the pulse or increasing the marker cap', () => {
+  const world = terrain((x, y) => y === 30 && x === 7 ? MAT.COPPER : MAT.GRANITE);
+  const scan = (id, calibrated) => scanWorld(world, 0, 30 * TILE, id, { calibrated });
+  const [unadjusted] = scan('copper_echo', false);
+  const [adjusted] = scan('copper_echo', true);
+  assert.deepEqual([unadjusted.tx, unadjusted.ty], [7.5, 31.5]);
+  assert.deepEqual([adjusted.tx, adjusted.ty], [7, 31]);
+  assert.ok(adjusted.certainty > unadjusted.certainty);
+  assert.equal(adjusted.distance, unadjusted.distance);
+  assert.deepEqual(scan('detector', true), scan('detector', false));
+
+  for (const [id, ore] of [['copper_echo', MAT.COPPER], ['iron_trace', MAT.IRON]]) {
+    const coverage = terrain(() => ore);
+    const markers = scanWorld(coverage, 0, 30 * TILE, id, { calibrated: true });
+    assert.equal(markers.length, SCANNERS[id].maxMarkers);
+    assert.ok(markers.every(mark => mark.distance <= SCANNERS[id].radius));
+    const beyondRange = terrain((x, y) => x === SCANNERS[id].radius + 1 && y === 30 ? ore : MAT.GRANITE);
+    assert.deepEqual(scanWorld(beyondRange, 0, 30 * TILE, id, { calibrated: true }), []);
+  }
 });

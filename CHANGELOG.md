@@ -1,5 +1,13 @@
 # Terraforge changelog
 
+## 1.2.0 · Industrial Expansion
+
+- Opens at a world selection screen with named saves, per-world progress and backups, and import as a separate world. Previous saves appear as Legacy World.
+- Balances research around 100 RP per chapter. Adds Copper Echo, Iron Trace, Signal Calibration, Silo Dispatch, and Service Gantry. Equipment licences identify the shop and Credits price.
+- Expands construction with drag building, replacement, ramps, doors, and layered walls. Five powered elevators carry riders or rigs between stops.
+- Adds scattered ore deposits, replaceable mining bits, the Machine Parts Shop, specialist rigs, selective miners, and mining drones.
+- Adds processing and alloy lines, storage silos, maintenance, a Factory Monitor, and optional capped offline factory production.
+
 ## 1.1.0 · Deepworks
 
 - Adds a touch joystick, assisted mining aim, revised mineral and equipment values, and an expanded research catalogue. Unlock licences at the new Research Center on Rustwater's east side.

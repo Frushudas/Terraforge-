@@ -194,7 +194,19 @@ test('a chapter funds an early upgrade path and the deepest licence needs severa
   assert.equal(reading.research.points, 100);
   const passenger = unlockTechnology(reading.research, 'personnel_lift_licence');
   const cargo = unlockTechnology(passenger.research, 'cargo_lift_licence');
-  assert.equal(cargo.research.points, 10);
+  assert.equal(cargo.research.points, 0);
   assert.equal(unlockTechnology(cargo.research, 'industrial_elevator_licence').ok, false);
   assert.ok(TECHNOLOGIES.geological_extraction.cost >= 300);
+});
+
+test('one chapter can start either surveying or production with independent licences', () => {
+  const { research } = redeemReading(emptyResearch, 'TF1-2S-CHAP0001-E589');
+  const survey = unlockTechnology(research, 'copper_resonance');
+  const factory = unlockTechnology(research, 'ore_washing');
+  assert.equal(survey.research.points, 50);
+  assert.equal(factory.research.points, 45);
+  assert.deepEqual(survey.research.unlocked, ['copper_resonance']);
+  assert.deepEqual(factory.research.unlocked, ['ore_washing']);
+  assert.equal(unlockTechnology(survey.research, 'iron_tracing').ok, false);
+  assert.equal(unlockTechnology(factory.research, 'industrial_smelting').ok, false);
 });
