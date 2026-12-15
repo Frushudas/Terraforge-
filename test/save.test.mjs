@@ -779,3 +779,14 @@ test('invalid Deepworks references and incompatible batteries cannot replace a s
   await assert.rejects(store.import({ ...state, factory: narrowLifts }), { code: 'invalid-save' });
   assert.equal(storage.getItem(store.localKey), stored);
 });
+
+test('away factory settings and a valid departure survive portable saves', () => {
+  const opening = snapshot('away-checkpoint');
+  const at = 1_800_000_000_000;
+  const enabled = { ...opening, settings: { ...opening.settings, offlineFactory: true }, factoryAwayAt: at };
+  const validated = validateSave(enabled);
+  assert.equal(validated.factoryAwayAt, at);
+  assert.equal(validated.settings.offlineFactory, true);
+  assert.throws(() => validateSave({ ...opening, factoryAwayAt: at }), /departure/);
+  assert.throws(() => validateSave({ ...enabled, factoryAwayAt: 'tomorrow' }), /departure/);
+});

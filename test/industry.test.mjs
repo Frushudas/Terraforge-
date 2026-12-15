@@ -715,6 +715,83 @@ test('a mining drone flies an open route and returns one real ore across a reloa
   assert.equal(droneFlight(restored.at(dock.x, dock.y)), null);
 });
 
+test('a washer, smelter, and silo form a powered chain that preserves quantity', () => {
+  const world = new World('washing-smelting');
+  const factory = new Factory();
+  const network = new PowerNetwork();
+  const bag = { generator_mk2: 1, ore_washer: 1, industrial_smelter: 1, storage_silo: 1, cobalt: 1, coal: 1, dirt: 500 };
+  const gen = factory.place('generator_mk2', -12, -1, 1, world, bag).object;
+  const washer = factory.place('ore_washer', -10, -2, 1, world, bag).object;
+  const smelter = factory.place('industrial_smelter', -8, -2, 1, world, bag).object;
+  const silo = factory.place('storage_silo', -6, -2, 1, world, bag).object;
+  assert.ok(network.connect('copper_cable', gen, washer, factory, world).ok);
+  assert.ok(network.connect('reinforced_cable', gen, smelter, factory, world).ok);
+  assert.ok(factory.insert(gen.x, gen.y, 'coal', 1, bag).ok);
+  assert.ok(factory.insert(washer.x, washer.y, 'cobalt', 1, bag).ok);
+  assert.equal(acceptsMaterial(smelter, 'washed_cobalt'), true);
+  assert.equal(acceptsMaterial(smelter, 'cobalt'), false);
+  assert.equal(factory.insert(silo.x, silo.y, 'dirt', 500, bag).count, 500);
+  advance(factory, world, 4, undefined, { network });
+  assert.equal(silo.buffer.length, 500);
+  assert.deepEqual(smelter.output, ['cobalt_ingot']);
+  assert.equal(factory.collect(silo.x, silo.y, bag).count, 500);
+  advance(factory, world, 1, undefined, { network });
+  assert.deepEqual(silo.buffer, ['cobalt_ingot']);
+  assert.equal(factory.collect(silo.x, silo.y, bag).count, 1);
+  assert.equal(bag.cobalt_ingot, 1);
+  assert.equal(bag.cobalt, 0);
+});
+
+test('an alloy foundry waits for a complete recipe, then consumes both ingredients', () => {
+  const world = new World('alloy-pair');
+  const factory = new Factory();
+  const network = new PowerNetwork();
+  const bag = { generator_mk2: 1, alloy_foundry: 1, copper_ingot: 1, tin_ingot: 1, coal: 1 };
+  const gen = factory.place('generator_mk2', -12, -1, 1, world, bag).object;
+  const foundry = factory.place('alloy_foundry', -8, -2, 1, world, bag).object;
+  assert.ok(factory.insert(gen.x, gen.y, 'coal', 1, bag).ok);
+  assert.ok(network.connect('reinforced_cable', gen, foundry, factory, world).ok);
+  assert.ok(factory.insert(foundry.x, foundry.y, 'copper_ingot', 1, bag).ok);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(foundry.status, 'Waiting for two alloy ingredients');
+  assert.deepEqual(foundry.buffer, ['copper_ingot']);
+  assert.deepEqual(foundry.output, []);
+  assert.equal(gen.fuel, 0);
+
+  assert.ok(factory.insert(foundry.x, foundry.y, 'tin_ingot', 1, bag).ok);
+  advance(factory, world, 2, undefined, { network });
+  assert.deepEqual(foundry.buffer, []);
+  assert.deepEqual(foundry.output, ['bronze_alloy']);
+  const exchange = SHOPS.find(shop => shop.type === 'exchange');
+  assert.ok(quoteSale(exchange, { bronze_alloy: 1 }, 0).credits > 0);
+});
+
+test('a powered maintenance station installs a spare from its own buffer exactly once', () => {
+  const world = new World('automatic-maintenance');
+  const factory = new Factory([
+    { id: 'miner', x: -8, y: -1, dir: 1, bit: 'bit_standard', bitWear: DRILL_BITS.bit_standard.durability },
+  ]);
+  const network = new PowerNetwork();
+  const bag = { generator: 1, maintenance_station: 1, coal: 1, bit_standard: 1 };
+  const gen = factory.place('generator', -12, -1, 1, world, bag).object;
+  const station = factory.place('maintenance_station', -10, -1, 1, world, bag).object;
+  const miner = factory.at(-8, -1);
+  assert.ok(factory.insert(station.x, station.y, 'bit_standard', 1, bag).ok);
+  assert.equal(bag.bit_standard, 0);
+  assert.ok(network.connect('copper_cable', gen, station, factory, world).ok);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(minerBitStatus(miner).remaining, 0);
+  assert.deepEqual(station.buffer, ['bit_standard']);
+  assert.ok(factory.insert(gen.x, gen.y, 'coal', 1, bag).ok);
+  advance(factory, world, 2, undefined, { network });
+  assert.ok(minerBitStatus(miner).remaining > 0);
+  assert.deepEqual(station.buffer, []);
+  advance(factory, world, 2, undefined, { network });
+  assert.equal(bag.bit_standard, 0);
+  assert.deepEqual(station.output, []);
+  assert.deepEqual(new Factory(factory.snapshot()).snapshot(), factory.snapshot());
+});
+
 test('chargers and lifts reserve real power only when requested', () => {
   const world = new World('powered-devices');
   const factory = new Factory();

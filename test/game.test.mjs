@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game } from '../js/game.js';
+import { Game, MAX_AWAY_FACTORY_SECONDS } from '../js/game.js';
 import { createVehicle, VEHICLES } from '../js/equipment.js';
 import { clearLine } from '../js/player.js';
 import { TECHNOLOGIES, makeReadingCode, requiredTechnology } from '../js/research.js';
@@ -197,6 +197,37 @@ test('processing progresses only with active updates and processed output sells 
   assert.ok(saved.sellSamples().earned > 28);
 });
 
+test('enabled offline production consumes real stock once and respects its time limit and earthquakes', () => {
+  const now = 1_800_000_000_000;
+  const game = new Game({ credits: 75, research: { points: 100 },
+    inventory: { generator: 1, crusher: 1, crate: 1, copper: 4, coal: 1 } }, 'away-workshop', now);
+  for (const [id, x] of [['generator', 6], ['crusher', 7], ['crate', 8]]) {
+    assert.ok(game.factory.place(id, x, -1, 1, game.world, game.inventory).ok);
+  }
+  game.factory.insert(6, -1, 'coal', 1, game.inventory);
+  game.factory.insert(7, -1, 'copper', 4, game.inventory);
+  game.markFactoryDeparture(now);
+  assert.equal(game.factoryAwayAt, null);
+  game.settings.offlineFactory = true;
+  game.markFactoryDeparture(now);
+  game.markFactoryDeparture(now + 100);
+  const original = game.snapshot();
+  assert.equal(original.factoryAwayAt, now);
+  const loaded = new Game(original, undefined, now + 60_000);
+  assert.equal(loaded.factory.at(8, -1).buffer.length, 0);
+  assert.equal(loaded.resumeFactory(now + 86_400_000), MAX_AWAY_FACTORY_SECONDS);
+  assert.deepEqual(loaded.factory.at(8, -1).buffer, Array(4).fill('crushed_copper'));
+  assert.equal(loaded.factory.at(7, -1).buffer.length, 0);
+  assert.equal(loaded.factory.at(6, -1).buffer.length, 0);
+  assert.equal(loaded.credits, 75);
+  assert.equal(loaded.research.points, 100);
+  assert.equal(loaded.resumeFactory(now + 86_400_000), 0);
+  assert.equal(new Game(loaded.snapshot(), undefined, now + 86_400_000).factoryAwayAt, null);
+
+  const quake = new Game(original, undefined, game.world.nextEarthquakeAt + 1);
+  assert.equal(quake.resumeFactory(game.world.nextEarthquakeAt + 1), 0);
+  assert.equal(quake.factory.at(8, -1).buffer.length, 0);
+});
 test('a purchased rig excavates, saves its cargo, and transfers it once', () => {
   const game = new Game({ credits: VEHICLES.mini.cost + 20 });
   assert.equal(game.buyRig('mini').ok, false);

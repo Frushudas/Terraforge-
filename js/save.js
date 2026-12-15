@@ -165,10 +165,14 @@ function validateFields(input, legacy) {
   if (mapFacing !== -1 && mapFacing !== 1) invalid('player direction');
   const controls = settings.controls ?? (legacy ? 'auto' : undefined);
   const sound = settings.sound ?? (legacy ? true : undefined);
+  const offlineFactory = settings.offlineFactory;
+  const factoryAwayAt = date(input.factoryAwayAt ?? null, 'factory departure');
   const background = world.background === undefined ? [] :
     chunkEdits(world.background, 'background wall edits', id => id === MAT.BACKGROUND_WALL);
   if (!CONTROLS.includes(controls)) invalid('control mode');
   if (typeof sound !== 'boolean') invalid('sound setting');
+  if (offlineFactory !== undefined && typeof offlineFactory !== 'boolean') invalid('offline factory setting');
+  if (factoryAwayAt !== null && offlineFactory !== true) invalid('factory departure without offline production');
   return {
     gameVersion,
     worldGenerationVersion: worldVersion,
@@ -196,7 +200,9 @@ function validateFields(input, legacy) {
       deepest: count(stats.deepest ?? 0, 'recorded depth'),
       ...(own(stats, 'ores') ? { ores: count(stats.ores, 'ore count') } : {}),
     },
-    settings: { controls, sound, volume: range(settings.volume ?? (legacy ? 0.65 : undefined), 0, 1, 'sound volume') },
+    settings: { controls, sound, volume: range(settings.volume ?? (legacy ? 0.65 : undefined), 0, 1, 'sound volume'),
+      ...(offlineFactory === undefined ? {} : { offlineFactory }) },
+    ...(factoryAwayAt === null ? {} : { factoryAwayAt }),
     rescueWait: range(input.rescueWait ?? 0, 0, Number.MAX_SAFE_INTEGER, 'recovery cooldown'),
   };
 }
@@ -503,7 +509,7 @@ function findBackup(keys, records) {
 function progressFingerprint(snapshot) {
   // Loading a world clears empty inventory stacks. A release-only write should also keep the previous recovery point.
   const inventory = Object.fromEntries(Object.entries(snapshot.inventory).filter(([, amount]) => amount > 0));
-  return JSON.stringify({ ...snapshot, gameVersion: null, inventory });
+  return JSON.stringify({ ...snapshot, gameVersion: null, factoryAwayAt: null, inventory });
 }
 
 function parse(text) {

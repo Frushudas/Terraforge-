@@ -963,6 +963,82 @@ function drawConveyor(ctx, machine, build, x, y, clock) {
   drawFreight(ctx, px, py, info);
 }
 
+function drawWarehouseSilo(ctx, machine, build, x, y, w, h) {
+  const center = x + w / 2;
+  const lip = y + 9;
+  const scoop = y + h - 9;
+  polygon(ctx, [[center - 14, lip], [center - 8, lip - 5], [center + 8, lip - 5], [center + 14, lip],
+    [center + 14, scoop - 5], [center + 8, scoop], [center - 8, scoop], [center - 14, scoop - 5]], '#536467');
+  rect(ctx, center - 11, lip + 1, 21, scoop - lip - 6, '#81918d');
+  for (let band = lip + 4; band < scoop - 4; band += 7) {
+    rect(ctx, center - 13, band, 26, 2, '#576b6d');
+    rect(ctx, center - 11, band + 1, 23, 1, '#a3aba0');
+  }
+  const count = machine.buffer?.length ?? 0;
+  const gauge = Math.ceil(16 * clamp(count / build.capacity, 0, 1));
+  rect(ctx, center + 3, lip + 7, 5, 18, '#374747');
+  rect(ctx, center + 4, lip + 24 - gauge, 3, gauge, gauge === 16 ? '#e2af80' : '#c1d3a8');
+  rect(ctx, center - 5, scoop - 1, 10, 4, '#a0a698');
+}
+
+function drawWashingTrough(ctx, machine, x, y, width, clock) {
+  const tray = x + 7;
+  rect(ctx, tray, y + 7, width - 14, 11, '#354b50');
+  rect(ctx, tray + 2, y + 9, width - 18, 6, machine.active ? '#548d94' : '#4a666a');
+  rect(ctx, tray + 3, y + 14, width - 20, 2, '#84ab9f');
+  for (let arm = 0; arm < 3; arm++) {
+    const offset = arm * 9 + 3;
+    rect(ctx, tray + offset, y + 4, 2, 6, '#a0b7ae');
+    if (machine.active) {
+      const drop = Math.floor(clock * 10 + arm * 1.7) % 4;
+      rect(ctx, tray + offset + 2, y + 8 + drop, 1, 2, '#b7e5d5');
+    }
+  }
+  const raw = machine.buffer?.[0];
+  if (raw) drawFreight(ctx, machine.dir < 0 ? x + width - 13 : x + 7, y + 10, resourceInfo(raw));
+}
+
+function drawHotProcessor(ctx, machine, x, y, width, height, clock, foundry, lights) {
+  const center = x + width / 2;
+  const basin = y + Math.floor(height * .53);
+  const pigment = machine.active ? '#c67b4e' : '#625953';
+  const flow = machine.active ? '#f2b673' : '#9d8b72';
+  for (const offset of foundry ? [-10, 10] : [0]) {
+    const kettle = center + offset;
+    polygon(ctx, [[kettle - 8, y + 9], [kettle + 8, y + 9], [kettle + 7, basin + 2],
+      [kettle + 3, basin + 8], [kettle - 3, basin + 8], [kettle - 7, basin + 2]], '#444b4c');
+    rect(ctx, kettle - 6, y + 9, 12, 3, '#928a79');
+    rect(ctx, kettle - 5, basin - 5, 10, 7, pigment);
+    if (machine.active) {
+      const flameY = basin - 3 + Math.floor(Math.sin(clock * 16 + offset));
+      rect(ctx, kettle - 3, flameY, 6, 3, flow);
+      rect(ctx, kettle - 1, flameY - 2, 2, 4, '#eec28a');
+    }
+    stroke(ctx, [[kettle, basin + 6], [kettle, basin + 11], [center, basin + 11]], '#536366', 3);
+  }
+  rect(ctx, center - 12, basin + 11, 24, 4, '#464a48');
+  const progress = clamp(machine.progress ?? 0, 0, 1);
+  rect(ctx, center - 10, basin + 12, Math.round(20 * progress), 2, flow);
+  const tallPipe = foundry ? 6 : 12;
+  rect(ctx, x + width - 9, y + 2 - tallPipe / 3, 5, tallPipe, '#465458');
+  rect(ctx, x + width - 8, y + 2 - tallPipe / 3, 2, tallPipe - 1, '#738479');
+  if (machine.active) lights?.push({ x: center, y: basin, radius: 48, power: .32, warm: true });
+}
+
+function drawMaintenanceBench(ctx, machine, x, y, width, clock) {
+  const center = x + width / 2;
+  rect(ctx, x + 7, y + 8, width - 14, 10, '#48545f');
+  rect(ctx, x + 9, y + 15, width - 18, 2, '#9ba8a7');
+  if (machine.buffer?.length > 0) {
+    polygon(ctx, [[x + 10, y + 13], [x + 14, y + 9], [x + 20, y + 9], [x + 17, y + 13]], '#c4b995');
+    rect(ctx, x + 14, y + 10, 2, 3, '#78867f');
+  }
+  const swing = machine.active ? Math.round(Math.sin(clock * 10) * 4) : 0;
+  stroke(ctx, [[center + 7, y + 15], [center + 9, y + 9], [center + swing, y + 8]], '#8b9b9f', 3);
+  rect(ctx, center + swing - 2, y + 8, 4, 4, machine.active ? '#d2c294' : '#a9ada6');
+  rect(ctx, center + swing - 1, y + 10, 2, 2, '#4e6067');
+}
+
 function drawFactoryObject(ctx, machine, build, clock, lights = null, infrastructure) {
   const x = machine.x * TILE;
   const y = machine.y * TILE;
@@ -1005,6 +1081,12 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null, infrastruc
     const pitch = working ? Math.floor(clock * 21) % 4 : 0;
     polygon(ctx, [[cx - 6, bottom - 6], [cx + 6, bottom - 6], [cx + 4, bottom - 2], [cx, bottom], [cx - 4, bottom - 2]], '#697976');
     rect(ctx, cx - 3 + pitch, bottom - 6, 2, 5, '#d7ba82');
+  } else if (build.kind === 'washer') {
+    drawWashingTrough(ctx, machine, x, y, w, clock);
+  } else if (build.kind === 'smelter' || build.kind === 'foundry') {
+    drawHotProcessor(ctx, machine, x, y, w, h, clock, build.kind === 'foundry', lights);
+  } else if (build.kind === 'maintenance') {
+    drawMaintenanceBench(ctx, machine, x, y, w, clock);
   } else if (build.kind === 'crusher') {
     rect(ctx, cx - 7, cy - 3, 14, 11, '#2b3336');
     const jaw = working ? Math.floor(Math.sin(clock * 14) * 2) : 0;
@@ -1021,6 +1103,8 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null, infrastruc
       rect(ctx, cx - 1, cy + 2, 2, 4, '#ffdc83');
       lights?.push({ x: cx, y: cy, radius: 42, power: .4, warm: true });
     }
+  } else if (machine.id === 'storage_silo') {
+    drawWarehouseSilo(ctx, machine, build, x, y, w, h);
   } else if (build.kind === 'crate') {
     rect(ctx, x + 4, top + 7, w - 8, h - 14, '#584d46');
     stroke(ctx, [[x + 4, bottom - 5], [x + w - 4, top + 6]], '#aa8564', 2);
@@ -1054,6 +1138,10 @@ function drawFactoryObject(ctx, machine, build, clock, lights = null, infrastruc
       rect(ctx, cx + end, cy - 4, 3, 11, '#b2bdbe');
       rect(ctx, cx + end, cy - 8, 3, 3, '#4c626b');
     }
+  }
+  if ((build.kind === 'washer' || build.kind === 'smelter' || build.kind === 'foundry') && machine.output?.length) {
+    const outlet = machine.dir < 0 ? x + 2 : x + w - 8;
+    drawFreight(ctx, outlet, bottom - 10, resourceInfo(machine.output[0]));
   }
 }
 
@@ -1234,7 +1322,7 @@ function drawLaserHead(ctx, length, height, active) {
 
 function drawLaserBeam(ctx, rig, mount, originX, originY, facing, length) {
   const target = rig.laserTarget;
-  if (!rig.laserOn || !target) return;
+  if (!rig.active || !rig.laserOn || !target) return;
   const end = [((target.tx + .5) * TILE - originX) * facing, (target.ty + .5) * TILE - originY];
   const forwardX = Math.cos(mount.angle);
   const forwardY = Math.sin(mount.angle);
@@ -1338,7 +1426,7 @@ function drawRig(ctx, rig, model, occupied) {
   ctx.translate(mount.x, mount.y);
   if (mount.angle) ctx.rotate(mount.angle);
   if (model.laser) {
-    drawLaserHead(ctx, nose * .72, Math.max(6, Math.floor(h * .14)), rig.laserOn);
+    drawLaserHead(ctx, nose * .72, Math.max(6, Math.floor(h * .14)), rig.active && rig.laserOn);
   } else if (boring) {
     drawBoreHead(ctx, nose * .68, cuttingRadius, phase);
   } else {
@@ -1705,7 +1793,7 @@ export class Renderer {
     drawCracks(ctx, game.mining);
     for (const rig of game.vehicles ?? []) {
       const model = VEHICLES[rig.id];
-      const target = rig.laserOn && rig.laserTarget;
+      const target = rig.active && rig.laserOn && rig.laserTarget;
       const beamX = target ? (target.tx + .5) * TILE : rig.x;
       const beamY = target ? (target.ty + .5) * TILE : rig.y;
       const pad = rig.id === 'tunnel_borer' ? TILE * 2 : TILE;

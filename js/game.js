@@ -1,4 +1,4 @@
-import { AIR, MAT, MATERIALS, TILE, World } from './world.js';
+import { AIR, MAT, MATERIALS, TILE, World, isCalendarDate } from './world.js';
 import { FieldAudio } from './audio.js';
 import { DRILL_BITS, LIGHTS, SCANNERS, VEHICLES, cargoCount, createVehicle, installDrillBit, scanWorld, stepVehicle } from './equipment.js';
 import { BUILD, Factory, constructionKitForTile, resourceInfo } from './industry.js';
@@ -15,6 +15,8 @@ export const kitDefinition = id => Object.hasOwn(BUILD, id) ? BUILD[id] : Object
 const RESCUE_COOLDOWN = 180;
 const MAX_PARTICLES = 150;
 const EFFICIENT_FACTORY = Object.freeze({ efficiency: 0.75 });
+export const MAX_AWAY_FACTORY_SECONDS = 600;
+const FACTORY_STEP_SECONDS = 0.1;
 const START_KITS = Object.freeze({ ladder: 12, block: 10, platform: 6, lamp: 3, crate: 1, bit_standard: 1 });
 const tileAt = value => Math.floor(value / TILE);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -43,6 +45,7 @@ export class Game {
       floor: (...bounds) => this.infrastructure.liftFloor(this, ...bounds),
     };
     this.factoryElapsed = 0;
+    this.factoryAwayAt = saved.factoryAwayAt ?? null;
     this.recovery = { ...saved.recovery };
     this.research = { points: saved.research?.points ?? 0, unlocked: [...(saved.research?.unlocked ?? [])],
       redeemed: [...(saved.research?.redeemed ?? [])] };
@@ -240,6 +243,7 @@ export class Game {
       factory: this.factory.snapshot(),
       recovery: { ...this.recovery },
       infrastructure: this.infrastructure.snapshot(),
+      ...(this.factoryAwayAt === null ? {} : { factoryAwayAt: this.factoryAwayAt }),
       research: { points: this.research.points, unlocked: this.research.unlocked.slice(), redeemed: this.research.redeemed.slice() },
       vehicles: this.vehicles.map(({ id, x, y, facing, cargo, cell, bit, bitWear }) =>
         ({ id, x, y, facing, cargo: { ...cargo }, cell, bit, bitWear })),
@@ -828,6 +832,34 @@ export class Game {
     }
   }
 
+  markFactoryDeparture(now = Date.now()) {
+    if (this.settings.offlineFactory && this.factory.objects.length && isCalendarDate(now)) {
+      this.factoryAwayAt ??= now;
+    }
+  }
+
+  resumeFactory(now = Date.now()) {
+    const since = this.factoryAwayAt;
+    this.factoryAwayAt = null;
+    if (!this.settings.offlineFactory || !this.factory.objects.length || since === null || !isCalendarDate(now)
+      || (this.world.lastEarthquakeAt !== null && this.world.lastEarthquakeAt >= since)) return 0;
+    const seconds = Math.min(MAX_AWAY_FACTORY_SECONDS, Math.max(0, (now - since) / 1000));
+    const steps = Math.floor(seconds / FACTORY_STEP_SECONDS);
+    for (let step = 0; step < steps; step++) {
+      this.stepFactory(FACTORY_STEP_SECONDS, false);
+    }
+    return steps * FACTORY_STEP_SECONDS;
+  }
+
+  stepFactory(dt, attended = true) {
+    const efficient = this.research.unlocked.includes('energy_efficiency');
+    this.factory.step(dt, this.world, (x, y) => !pavedTile(x, y), {
+      ...(efficient ? EFFICIENT_FACTORY : undefined),
+      network: this.network, needsPower: machine => attended && this.infrastructure.needsPower(machine),
+    });
+    if (attended) this.infrastructure.transferCharge(this.factory, dt);
+  }
+
   update(dt, input) {
     this.time += dt;
     this.quakeStrength = Math.max(0, this.quakeStrength - dt / 2);
@@ -848,10 +880,7 @@ export class Game {
     if (this.factory.objects.length) {
       this.factoryElapsed += dt;
       if (this.factoryElapsed >= 0.08) {
-        const options = { ...(this.research.unlocked.includes('energy_efficiency') ? EFFICIENT_FACTORY : undefined),
-          network: this.network, needsPower: machine => this.infrastructure.needsPower(machine) };
-        this.factory.step(this.factoryElapsed, this.world, (x, y) => !pavedTile(x, y), options);
-        this.infrastructure.transferCharge(this.factory, this.factoryElapsed);
+        this.stepFactory(this.factoryElapsed);
         this.factoryElapsed = 0;
       }
       if (this.audio.enabled && this.time >= this.machineSoundAt) {

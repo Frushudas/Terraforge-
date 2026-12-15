@@ -1,6 +1,6 @@
 import { Game, START_SEED, kitDefinition } from './game.js';
 import { DRILL_BITS, LIGHTS, SCANNERS, VEHICLES, cargoCount, drillBitRemaining } from './equipment.js';
-import { BUILD, acceptsMaterial, resourceInfo } from './industry.js';
+import { ALLOY_RECIPES, BUILD, acceptsMaterial, resourceInfo } from './industry.js';
 import { BATTERIES, CABLES, CHARGERS, LIFTS } from './power.js';
 import { Renderer } from './render.js';
 import { CHAPTER_RESEARCH_POINTS, RESEARCH_BRANCHES, TECHNOLOGIES, requiredTechnology } from './research.js';
@@ -49,6 +49,7 @@ let redeemInput = '';
 let catalogueFilter = 'Tools';
 let researchFilter = 'mining';
 let constructionFilter = 'Blocks';
+let monitorFilter = 'All';
 let pendingRemoval = null;
 let interactingMachine = null;
 let interactingRig = null;
@@ -194,7 +195,11 @@ function worksiteRow(kit) {
     if (lift) stats.push(`${lift.speed} px/s · ${lift.capacity ? `rigs up to ${lift.capacity}px wide` : 'personnel only'}. Wire matching stations and extend rails in a clear shaft.`);
     if (kit.kind === 'generator') stats.push(`${kit.supply} power. Load coal and wire your machines.`);
     if (kit.kind === 'battery') stats.push('Wire to a generator to store surplus power.');
-    if (['crusher', 'furnace', 'refinery', 'crate'].includes(kit.kind)) stats.push('Load using Interact or connect a conveyor.');
+    if (['crusher', 'furnace', 'refinery', 'crate', 'washer', 'smelter', 'foundry', 'maintenance'].includes(kit.kind)) {
+      stats.push('Load using Interact or connect a conveyor.');
+    }
+    if (kit.kind === 'maintenance') stats.push('Place beside a miner and stock compatible bits.');
+    if (kit.kind === 'crate') stats.push(`Capacity ${kit.capacity} items`);
     if (kit.background) stats.push('Place behind foreground tiles.');
     else if (kit.kind === 'door') stats.push('Stack two panels for a doorway. Press Interact to open.');
     else if (kit.kind === 'ramp') stats.push('Rotate to change slope direction.');
@@ -365,17 +370,22 @@ function machineSpec(machine) {
   const list = packets => {
     const stack = {};
     for (const key of packets) stack[key] = (stack[key] ?? 0) + 1;
-    return Object.entries(stack).map(([key, amount]) => `${amount} × ${resourceInfo(key)?.name ?? key}`).join(', ') || 'Empty';
+    return Object.entries(stack).map(([key, amount]) => `${amount} × ${resourceInfo(key)?.name ?? DRILL_BITS[key]?.name ?? key}`).join(', ') || 'Empty';
   };
   const info = [worksiteRow(build).description];
   if (build.kind === 'miner') info.push(bitStatus(machine));
   if (build.selective) info.push(machine.ore ? `Filter · ${resourceInfo(machine.ore).name}` : 'Set an ore filter to start.');
+  if (build.kind === 'foundry') {
+    info.push(...ALLOY_RECIPES.map(recipe => `${recipe.name} · ${recipe.inputs.map(input => resourceInfo(input).name).join(' + ')}`));
+  }
   if (machine.buffer.length) info.push(`${build.kind === 'crate' ? 'Storage' : 'Input'} · ${list(machine.buffer)}`);
   if (machine.output.length) info.push(`Output · ${list(machine.output)}`);
   if (build.kind === 'generator') info.push(`Fuel reserve · ${Math.ceil(machine.fuel)} seconds at full load`);
   if (build.kind === 'battery') info.push(`Stored energy · ${Math.floor(machine.fuel)} / ${build.chargeCapacity} power-seconds`);
   if (shopFeedback) info.push(shopFeedback);
-  const items = game.resources().filter(item => acceptsMaterial(machine, item.key)).map(item => {
+  const spares = Object.values(DRILL_BITS).filter(bit => game.inventory[bit.id] > 0).map(bit =>
+    ({ ...bitRow(bit), key: bit.id, count: game.inventory[bit.id] }));
+  const items = [...game.resources(), ...spares].filter(item => acceptsMaterial(machine, item.key)).map(item => {
     const actions = [button('Load 1', 'load-one', { value: item.key })];
     if (item.count > 1) actions.push(button('Load stack', 'load-stack', { value: item.key }));
     return { ...item, meta: `×${item.count}`, actions };
@@ -509,6 +519,26 @@ function panelSpec(kind) {
   if (kind === 'machine' && interactingMachine) return machineSpec(interactingMachine);
   if (kind === 'research') return researchSpec();
   if (kind === 'catalogue') return catalogueSpec();
+  if (kind === 'monitor') {
+    const equipment = game.factory.objects;
+    const nearby = game.nearbyMachine;
+    const categories = ['All', 'Operating', 'Waiting'].map(label =>
+      ({ label, value: label, action: 'monitor-filter', active: label === monitorFilter }));
+    const items = equipment.slice().sort((a, b) => a.y - b.y || a.x - b.x)
+      .filter(machine => monitorFilter === 'All' || machine.active === (monitorFilter === 'Operating'))
+      .map(machine => {
+        const build = BUILD[machine.id];
+        const power = build.power ? ` · ${machine.powered ? 'Powered' : `Rated for ${build.power} power`}` : '';
+        const description = `${game.world.depthAt(machine.x, machine.y)} m depth · column ${machine.x}${power}`;
+        return { name: build.name, preview: { icon: build.kind, color: build.color }, description, meta: machine.status,
+          actions: machine === nearby ? [button('Open', 'monitor-machine', { value: `${machine.x},${machine.y}` })] : [] };
+      });
+    return {
+      title: 'Factory Monitor', subtitle: `${equipment.filter(machine => machine.active).length} operating · ${equipment.length} installed`,
+      categories, items, body: items.length ? undefined : 'No equipment in this view.',
+      actions: [button('Pause menu', 'pause-menu'), done('Back to world')],
+    };
+  }
   if (kind === 'construction') return {
     title: 'Construction', subtitle: 'Build from your pack',
     categories: Object.keys(constructionCategories).map(name => ({
@@ -584,13 +614,16 @@ function panelSpec(kind) {
   if (kind === 'settings') {
     const percent = Math.round(game.settings.volume * 100);
     return {
-      title: 'Settings', subtitle: 'Controls and audio',
+      title: 'Settings', subtitle: 'Controls, audio, and production',
       items: [
         { name: 'Input layout', description: 'Switch the on-screen controls for your device.',
           actions: CHANGE_CONTROL.map(([value, label]) => button(label, 'control-mode', { value, primary: game.settings.controls === value })) },
         { name: 'Sound effects', meta: game.settings.sound ? `${percent}%` : 'Muted',
           actions: [button(game.settings.sound ? 'Mute' : 'Unmute', 'sound'), ...[0.25, 0.65, 1]
             .map(value => button(`${Math.round(value * 100)}%`, 'volume', { value, primary: game.settings.sound && value === game.settings.volume }))] },
+        { name: 'Offline factory production', meta: game.settings.offlineFactory ? 'On' : 'Off',
+          description: 'Run the factory for up to 10 minutes away using stored fuel and materials.',
+          actions: [button(game.settings.offlineFactory ? 'Turn off' : 'Turn on', 'offline-factory')] },
       ],
       actions: [done()],
     };
@@ -628,7 +661,7 @@ function panelSpec(kind) {
         button('Research', 'research'), button('Upgrade Catalogue', 'catalogue'), button('Redeem Code', 'redeem'),
       ] },
     ],
-    actions: [button('Geology', 'geology'), button('Recovery', 'recovery'),
+    actions: [button('Factory Monitor', 'monitor'), button('Geology', 'geology'), button('Recovery', 'recovery'),
       button('New World', 'new-world'), button('Settings', 'settings'), done()],
   };
 }
@@ -861,7 +894,9 @@ async function replaceWorld(operation) {
   try {
     const snapshot = await operation();
     if (!snapshot) throw new Error('No backup is available.');
-    useGame(new Game(snapshot));
+    const imported = new Game(snapshot);
+    imported.factoryAwayAt = null;
+    useGame(imported);
     lastSnapshot = JSON.stringify(snapshot);
     saveState = 'Saved on this device';
     loadFailure = '';
@@ -882,6 +917,21 @@ async function action({ detail: { action: command, value, fields } }) {
   if (command === 'pause') panel === 'pause' ? closePanel() : openPanel('pause');
   if (command === 'pause-menu') openPanel('pause');
   if (['inventory', 'settings', 'rescue', 'new-world', 'load-recovery', 'geology', 'recovery'].includes(command)) openPanel(command);
+  if (command === 'monitor') openPanel('monitor');
+  if (command === 'monitor-filter' && panel === 'monitor' && ['All', 'Operating', 'Waiting'].includes(value)) {
+    monitorFilter = value;
+    ui.dialog(panelSpec(panel));
+  }
+  if (command === 'monitor-machine' && panel === 'monitor') {
+    const machine = game.nearbyMachine;
+    if (machine && `${machine.x},${machine.y}` === value) useMachine(machine);
+  }
+  if (command === 'offline-factory' && panel === 'settings') {
+    game.settings.offlineFactory = !game.settings.offlineFactory;
+    game.factoryAwayAt = null;
+    ui.dialog(panelSpec(panel));
+    void saveField(true);
+  }
   if (['research', 'catalogue', 'redeem'].includes(command)) {
     researchFeedback = '';
     openPanel(command);
@@ -1321,8 +1371,9 @@ function resize() {
 window.addEventListener('resize', resize);
 if ('ResizeObserver' in window) new ResizeObserver(resize).observe(ui.canvas);
 
-function loseFocus() {
+function loseFocus(event) {
   active = false;
+  if (game && (document.hidden || event?.type === 'pagehide')) game.markFactoryDeparture();
   clearInput();
   accumulator = 0;
   if (game) game.player.mining = false;
@@ -1330,15 +1381,20 @@ function loseFocus() {
 }
 
 window.addEventListener('blur', loseFocus);
-window.addEventListener('focus', () => {
+function regainFocus() {
   active = !document.hidden;
   lastActivity = performance.now();
-});
+  if (active && game?.factoryAwayAt != null) {
+    game.factoryAwayAt = null;
+    void saveField(true);
+  }
+}
+window.addEventListener('focus', regainFocus);
 window.addEventListener('pagehide', loseFocus);
-window.addEventListener('pageshow', () => { active = !document.hidden; });
+window.addEventListener('pageshow', regainFocus);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) loseFocus();
-  else active = document.hasFocus();
+  else if (document.hasFocus()) regainFocus();
 });
 
 function frame(now) {
@@ -1390,12 +1446,15 @@ function frame(now) {
 async function boot() {
   try {
     const saved = await store.load();
-    useGame(new Game(saved, START_SEED));
+    const next = new Game(saved, START_SEED);
+    const away = next.resumeFactory();
+    useGame(next);
     if (saved) {
       lastSnapshot = JSON.stringify(saved);
       saveState = 'Saved on this device';
     }
-    await saveField(true);
+    const committed = await saveField(true);
+    if (committed && away >= 1) ui.notice('Offline factory progress saved.');
   } catch (error) {
     loadFailure = error.message || 'The local save could not be read. Import a valid save to continue.';
     saveState = 'Recovery required';

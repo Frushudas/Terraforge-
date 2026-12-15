@@ -131,8 +131,17 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('crusher_mk2', 'Roll crusher', 'crusher', '#dba886', 188, 'High-throughput grinding with room for larger batches.', {
     w: 2, rate: 0.51, capacity: 12, power: 2, stage: 'crushed', research: 11,
   }),
+  kit('ore_washer', 'Ore Washer', 'washer', '#7aaeb5', 425, 'Washes raw ore for the industrial smelter or sale.', {
+    w: 2, rate: 0.76, capacity: 10, power: 2, minCable: 1, stage: 'washed',
+  }),
   kit('furnace_mk2', 'Induction furnace', 'furnace', '#f3a268', 263, 'Fires crushed stock faster at higher power draw.', {
     w: 2, rate: 0.72, capacity: 12, power: 3, stage: 'fired', research: 15,
+  }),
+  kit('industrial_smelter', 'Industrial Smelter', 'smelter', '#bf7d60', 980, 'Smelts crushed or washed ore into industrial stock.', {
+    w: 2, h: 2, rate: 0.64, capacity: 16, power: 4, minCable: 2, stage: 'fired',
+  }),
+  kit('alloy_foundry', 'Alloy Foundry', 'foundry', '#cda07b', 1350, 'Combines two matching ingredients to cast bronze, brass, or steel.', {
+    w: 2, h: 2, rate: 1.15, capacity: 14, power: 5, minCable: 2, stage: 'alloy',
   }),
   kit('refinery', 'Pressure refinery', 'refinery', '#a8b7c8', 380, 'Refines ingots, coke, and selected mineral products into premium stock.', {
     w: 2, rate: 1.4, capacity: 10, power: 4, stage: 'refined',
@@ -140,11 +149,17 @@ export const BUILD = Object.freeze(Object.fromEntries([
   kit('warehouse', 'Freight bin', 'crate', '#a49d83', 124, 'A two-tile container that stores up to 100 items.', {
     w: 2, capacity: 100, research: 8,
   }),
+  kit('storage_silo', 'Storage Silo', 'crate', '#95a1a1', 580, 'Stores up to 500 materials or spare drill bits.', {
+    w: 2, h: 2, capacity: 500,
+  }),
   kit('generator_mk2', 'Industrial generator', 'generator', '#edb76b', 235, 'Supplies up to 9 power within twelve tiles.', {
     w: 2, supply: 9, radius: 12, fuelSeconds: 150, capacity: 24, research: 14,
   }),
   kit('battery', 'Grid battery', 'battery', '#9fb381', 116, 'Stores spare generator power and backs up nearby machines.', {
     capacity: 0, supply: 3, radius: 6, chargeRate: 2, chargeCapacity: 64,
+  }),
+  kit('maintenance_station', 'Automatic Maintenance Station', 'maintenance', '#9d9fbd', 1150, 'Fits spare drill bits to neighboring idle miners that need a replacement.', {
+    w: 2, rate: 1.6, capacity: 12, power: 2, minCable: 1,
   }),
   kit('lift_rail', 'Elevator rail', 'lift_rail', '#a7b3cd', 4, 'Extends an elevator shaft by one tile from an installed station.'),
   ...Object.values(CHARGERS).map(device => kit(device.id, device.name, 'charger', '#91bca5', device.cost, device.description,
@@ -191,6 +206,13 @@ const refinedValues = {
 };
 const refinedMultiplier = { early: 260, intermediate: 375, deep: 650, extreme: 1100, endgame: 350 };
 
+export const ALLOY_RECIPES = Object.freeze([
+  { key: 'bronze_alloy', name: 'Bronze alloy', color: '#b37351', value: 110, inputs: ['copper_ingot', 'tin_ingot'] },
+  { key: 'brass_alloy', name: 'Brass alloy', color: '#c4a767', value: 155, inputs: ['copper_ingot', 'zinc_ingot'] },
+  { key: 'steel_alloy', name: 'Steel alloy', color: '#a3b4bf', value: 210, inputs: ['iron_ingot', 'fired_coal'] },
+].map(recipe => Object.freeze({ ...recipe, inputs: Object.freeze(recipe.inputs) })));
+const alloyInputs = new Set(ALLOY_RECIPES.flatMap(recipe => recipe.inputs));
+
 function refinedProductName(key, name, profile) {
   if (refinedNames[key]) return refinedNames[key];
   if (!profile) return undefined;
@@ -215,6 +237,13 @@ for (const material of rawMaterials.values()) {
     key: crushed, name: `Crushed ${name.toLowerCase()}`, color, accent,
     value: Math.max(value + 1, Math.ceil(value * 1.45)), source: key, next: fired, stage: 'crushed', ...classifications,
   });
+  if (profile) {
+    const washed = `washed_${key}`;
+    products[washed] = Object.freeze({
+      key: washed, name: `Washed ${name.toLowerCase()}`, color, accent,
+      value: Math.max(value + 1, Math.ceil(value * 1.72)), source: key, next: fired, stage: 'washed', ...classifications,
+    });
+  }
   products[fired] = Object.freeze({
     key: fired, name: firedNames[key] ?? firedName,
     color: accent || color, value: Math.max(value + 2, Math.ceil(value * 2.45)), source: key, next: refined, stage: 'fired', ...classifications,
@@ -226,6 +255,10 @@ for (const material of rawMaterials.values()) {
       value: refinedValue, source: key, stage: 'refined', ...classifications,
     });
   }
+}
+for (const recipe of ALLOY_RECIPES) {
+  const { key, name, color, value, inputs } = recipe;
+  products[key] = Object.freeze({ key, name, color, value, inputs, stage: 'alloy' });
 }
 export const RESOURCE_PRODUCTS = Object.freeze(products);
 export const resourceInfo = key => rawMaterials.get(key) || RESOURCE_PRODUCTS[key];
@@ -243,6 +276,7 @@ const success = result => ({ ok: true, ...result });
 const unrestricted = () => true;
 const standby = () => false;
 const allowedOre = key => Boolean(ORE_PROFILES[rawMaterials.get(key)?.id]);
+const isSpareBit = key => typeof key === 'string' && Object.hasOwn(DRILL_BITS, key);
 const inBounds = (build, x, y) => Number.isSafeInteger(x) && Number.isSafeInteger(y) &&
   x >= -WORLD_HALF_WIDTH && x + build.w <= WORLD_HALF_WIDTH && y + build.h <= WORLD_DEPTH;
 const isShaftLadder = (tile, x, y) => tile === MAT.LADDER && x === 2 && y >= -1 && y <= 10;
@@ -313,10 +347,15 @@ function makeObject(id, x, y, dir, saved = {}) {
 
 function supportsInput(build, key) {
   if (build.kind === 'generator') return key === 'coal' || key === 'fired_coal';
+  if (build.kind === 'maintenance') return isSpareBit(key);
+  if (isSpareBit(key)) return build.kind === 'crate' || build.kind === 'belt';
   if (!resourceInfo(key)) return false;
   if (build.kind === 'crusher') return rawMaterials.has(key);
+  if (build.kind === 'washer') return allowedOre(key);
+  if (build.kind === 'foundry') return alloyInputs.has(key);
   const product = RESOURCE_PRODUCTS[key];
   if (build.kind === 'furnace') return product?.stage === 'crushed';
+  if (build.kind === 'smelter') return product?.stage === 'crushed' || product?.stage === 'washed';
   if (build.kind === 'refinery') return product?.stage === 'fired' && Boolean(product.next);
   return build.kind === 'crate' || build.kind === 'belt';
 }
@@ -325,7 +364,7 @@ function supportsOutput(build, key) {
   if (build.kind === 'miner') return rawMaterials.has(key);
   if (build.kind === 'drone') return allowedOre(key);
   if (build.stage) return RESOURCE_PRODUCTS[key]?.stage === build.stage;
-  return build.kind === 'belt' && Boolean(resourceInfo(key));
+  return build.kind === 'belt' && Boolean(resourceInfo(key) || isSpareBit(key));
 }
 
 function storedFields({ id, x, y, dir, buffer, output, progress, fuel, drillDepth, lane, bit, bitWear, ore, drone }) {
@@ -421,6 +460,7 @@ function freeInputSlots(object, build) {
 
 function outputKey(build, input) {
   if (build.kind === 'crusher') return `crushed_${input}`;
+  if (build.kind === 'washer') return `washed_${input}`;
   return RESOURCE_PRODUCTS[input]?.next;
 }
 
@@ -865,6 +905,26 @@ export class Factory {
     return success({ object, ore });
   }
 
+  #maintenanceJob(station, build) {
+    const neighbors = new Set();
+    for (let dx = 0; dx < build.w; dx++) {
+      neighbors.add(this.at(station.x + dx, station.y - 1));
+      neighbors.add(this.at(station.x + dx, station.y + build.h));
+    }
+    for (let dy = 0; dy < build.h; dy++) {
+      neighbors.add(this.at(station.x - 1, station.y + dy));
+      neighbors.add(this.at(station.x + build.w, station.y + dy));
+    }
+    for (const miner of neighbors) {
+      const current = minerBitStatus(miner);
+      if (!current?.status) continue;
+      const hardness = Math.min(BUILD[miner.id].hardness, current.bit?.hardness ?? Infinity);
+      const spare = station.buffer.find(key => DRILL_BITS[key]?.hardness >= hardness);
+      if (spare) return { miner, spare };
+    }
+    return null;
+  }
+
   onQuake(world, recoveryInventory) {
     const buriedMachines = [];
     const resurvey = [];
@@ -932,6 +992,8 @@ export class Factory {
       const belt = build.kind === 'belt';
       const source = build.kind === 'miner';
       const drone = build.kind === 'drone';
+      const foundry = build.kind === 'foundry';
+      const maintenance = build.kind === 'maintenance';
       const drill = source ? minerBitStatus(machine) : null;
       if (drill?.status) {
         machine.status = drill.status;
@@ -950,6 +1012,16 @@ export class Factory {
       const room = external || machine.output.length < (belt ? 1 : build.capacity);
       if (!hasInput || !room) {
         machine.status = room ? 'Waiting for input' : 'Output blocked';
+        continue;
+      }
+      const alloy = foundry ? ALLOY_RECIPES.find(recipe => recipe.inputs.every(key => machine.buffer.includes(key))) : null;
+      if (foundry && !alloy) {
+        machine.status = 'Waiting for two alloy ingredients';
+        continue;
+      }
+      const service = maintenance ? this.#maintenanceJob(machine, build) : null;
+      if (maintenance && !service) {
+        machine.status = 'Waiting for a miner that needs a compatible bit';
         continue;
       }
       let deposit;
@@ -983,7 +1055,7 @@ export class Factory {
         machine.status = build.kind === 'charger' ? 'Charging' : 'Lift powered';
         continue;
       }
-      machine.status = belt ? 'Transporting' : 'Working';
+      machine.status = belt ? 'Transporting' : maintenance ? 'Fitting a drill bit' : 'Working';
       machine.progress += seconds / build.rate;
       if (machine.progress < 1) continue;
       machine.progress -= 1;
@@ -998,6 +1070,14 @@ export class Factory {
             machine.progress = 0;
             machine.status = bitStatus;
           }
+        }
+      } else if (alloy) {
+        for (const input of alloy.inputs) machine.buffer.splice(machine.buffer.indexOf(input), 1);
+        machine.output.push(alloy.key);
+      } else if (service) {
+        const { miner, spare } = service;
+        if (this.replaceBit(miner.x, miner.y, spare, { [spare]: 1 }).ok) {
+          machine.buffer.splice(machine.buffer.indexOf(spare), 1);
         }
       } else {
         const input = machine.buffer.shift();
